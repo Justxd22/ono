@@ -1,0 +1,107 @@
+# Advertiser flow
+
+The studio is a resumable state machine. It persists public drafts locally but never a
+wallet seed or onion identity secret.
+
+## 1. Choose network and readiness
+
+Default to Signet until the mainnet creator gate is open. Explain that burn is permanently
+unspendable when confirmed, slot inclusion is not guaranteed, and public-chain activity
+can correlate funding and service identity.
+
+## 2. Create or import an ad key
+
+Generate Ed25519 entropy locally using the OS CSPRNG. Offer an encrypted key-bundle export;
+do not silently retain the secret in browser storage. Native bundle encryption uses
+Argon2id (64 MiB, 3 passes, parallelism recorded in the bundle) to derive a key and
+XChaCha20-Poly1305 with fresh random salt/nonce. Memory containing secrets is wrapped with
+`secrecy` and zeroized where the platform permits.
+
+## 3. Establish delegation
+
+Generate canonical `delegation.cbor` authorizing up to three ad keys. The UI tells the
+operator to serve it at `/.well-known/ono/v1/delegation.cbor`. Verification is an explicit
+Tor fetch by the bridge or direct onion-capable browser. Never ask for the onion identity
+secret. Without Tor verification, continue with a clearly labeled ownership-unverified ad.
+
+## 4. Build creative
+
+Collect fields within manifest limits, decode and re-encode permitted images to strip
+metadata, preview in an isolated component, encode canonical CBOR, and show its SHA-256.
+The advertiser keeps the exact bytes; any byte change creates a different commitment.
+
+## 5. Select scope, epoch, and exact burn
+
+Show all four upcoming epoch boundaries and both slots using verified chain height, not
+wall-clock promises. The advertiser MUST type the exact satoshi amount; presets may fill
+the field but cannot bypass explicit confirmation. Fiat estimates are informational,
+timestamped, and never used in transaction semantics.
+
+## 6. Fund safely
+
+Automatic selection uses only confirmed UTXOs for a payment address the user supplied.
+Public Esplora lookup is opt-in and warns that the address is disclosed. Private options
+are the local bridge/Core or manual outpoints with amount and scriptPubKey.
+
+Taproot inputs and inputs that may carry ordinals, inscriptions, runes, or other assets
+are manual-only and require a danger acknowledgement. Coin selection MUST NOT assume such
+assets are absent. Use deterministic selection, bounded fees, dust-aware change, and avoid
+mixing unrelated clusters where possible.
+
+## 7. Construct the slot bundle
+
+Construct three mutually conflicting, independently signed transactions sharing the same
+selected inputs:
+
+1. **Primary:** ONO output and manifest commitment, `nLockTime = epoch_start`, fee `F1`,
+   intended for `epoch_start + 1`.
+2. **Replacement:** identical ONO semantics and burn, fee `F2 > F1` satisfying BIP125
+   replacement policy, intended for `epoch_start + 2`.
+3. **Cancel/refund:** no ONO output, return burn minus its fee to a reviewed refund/change
+   script, `nLockTime = epoch_start + 2`, fee `F3 > F2`, intended after the valid window.
+
+Inputs use replaceable sequences compatible with locktime. Fee deltas account for relay
+incremental fee and transaction size. The UI presents full outputs and fees for all three.
+This is strong mitigation, not a guarantee: miners can ignore intent, policy can differ,
+and an already-confirmed primary cannot be undone.
+
+## 8. External signing and validation
+
+Export PSBT v0 through a compatible direct-wallet adapter, Base64, file, or animated
+Blockchain Commons `ur:psbt` QR. Each export is labeled Primary, Replacement, or Cancel.
+After import, finalize and re-parse the resulting transaction. Reject it unless inputs,
+outputs, ONO bytes/value, locktime, sequences, fee bounds, change/refund scripts, and
+conflict relationship match the approved bundle. Never trust a wallet success response
+without semantic revalidation.
+
+## 9. Publish creative
+
+Serve the canonical bytes from the onion content path. Optionally upload to the official
+hash store after a one-confirmation commitment exists, using the store challenge. Failure
+to mirror content does not invalidate the burn.
+
+## 10. Broadcast or schedule
+
+Manual mode gives exact height-triggered instructions and signed raw transactions. Bridge
+mode schedules primary when the verified tip reaches `epoch_start`, replacement if primary
+is absent at the second-slot opportunity, and cancel after the slot window if neither ad
+transaction confirmed. Before every broadcast it refreshes chain state, checks for any
+conflict confirmation, and revalidates bytes. It stops permanently for that bundle when a
+conflicting transaction confirms.
+
+## 11. Monitor
+
+Statuses are Draft, Awaiting signatures, Scheduled, Primary broadcast, Replacement
+broadcast, Provisional, Final, Cancel broadcast, Refunded, Missed, Reorged, or Error.
+The user sees txids, heights, source agreement, and actionable recovery instructions.
+
+## Mandatory final confirmation
+
+Immediately before signing/export, require an unchecked acknowledgement containing:
+
+- exact burn sats and informational fiat value/time;
+- maximum combined miner fee exposure for the one transaction that can confirm;
+- selected scope and eligible heights;
+- refund script and amount range;
+- statement that confirmed burn is irreversible and does not guarantee placement, safety,
+  content availability, or ownership verification.

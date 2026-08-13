@@ -1,0 +1,22 @@
+[package]
+name = "ono-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bitcoin.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+ono-protocol = { path = "../ono-protocol" }
+serde.workspace = true
+serde-wasm-bindgen.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

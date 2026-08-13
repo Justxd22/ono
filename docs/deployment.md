@@ -1,0 +1,80 @@
+# Deployment
+
+ONO ships vendor-neutral static and OCI artifacts. The official clearnet and onion sites
+serve the same immutable web bundle; only signed/same-origin runtime configuration differs.
+
+## Components
+
+1. Static PWA behind Caddy or nginx.
+2. `ono gateway` connected read-only to Bitcoin Core 30+ for raw chain reads, with a narrowly
+   authorized broadcast RPC path.
+3. `ono content-store` for hash-addressed canonical manifests.
+4. Tor onion service fronting the same static origin and optional infrastructure paths.
+5. Optional user-local `ono bridge`; never deploy it as a public service.
+
+Docker Compose is the reference single-host deployment, but images cannot assume a cloud
+vendor. Persist Core data and content separately. Run processes unprivileged, read-only
+root filesystem where practical, capability drop, resource/body limits, and explicit
+egress rules.
+
+## Runtime config
+
+`/ono-runtime.json` selects mainnet/Signet UI, official source/store endpoints, signed
+registry keys, feature gates, and build identity. Cache it briefly; cache hash-addressed
+assets immutably. Mainnet activation constants are compiled into protocol code and cannot
+be overridden here.
+
+The advertiser mainnet creator flag defaults false. It may become true only in a signed
+release after both security-review and Signet-soak evidence are linked from the release
+notes. Observation may remain enabled at activation even if creation is disabled.
+
+Once the configured network reaches activation, runtime config must include
+`headerCheckpoint` with `height` equal to the compiled activation height, the exact
+lowercase 80-byte `headerHex`, and the containing difficulty period's
+`epochBoundaryHeight`/`epochBoundaryHeaderHex`. The browser first matches the checkpoint
+against source quorum, then the Rust/WASM core verifies every subsequent header's linkage,
+difficulty, target, and proof of work. Missing or mismatched checkpoint data freezes the
+last verified view.
+
+## Bitcoin Core
+
+- Use Core 30+ and verify configured relay policy accepts v1 value-bearing OP_RETURN.
+- Gateway credentials are local secrets with only required RPC permissions/network access.
+- The gateway independently validates requested block hashes and outbound ONO transaction
+  semantics. It does not expose generic RPC.
+- Monitor aggregate availability/resource saturation without client identifiers, queried
+  onion keys, manifest hashes, or raw request logging.
+
+## Onion service
+
+Keep onion keys outside images and backups encrypted. The application never sees them.
+Use a dedicated service, restrictive filesystem permissions, and documented key backup/
+rotation. Serve a strict CSP and identical content hashes to clearnet. Avoid redirects
+between clearnet and onion because they create correlation and break explicit privacy choice.
+
+## Content retention
+
+PUT is gated by one-confirmed on-chain commitment and ad-key challenge. Store exact bytes
+by lowercase SHA-256, verify on every ingest, and periodically scrub. Retain inactive blobs
+for at least 90 days; publish capacity/eviction policy. Deletion from the store never alters
+the observable proof and must return an ordinary not-found response without tracking.
+
+## Release procedure
+
+1. Green full release matrix and resolved security gate.
+2. Build twice in isolated environments and compare reproducible outputs.
+3. Generate CycloneDX/SPDX SBOM, checksums, Minisign signatures, and cosign provenance.
+4. Publish images by digest and static archive; never mutable-only tags.
+5. Deploy Signet/canary, run smoke tests, then roll official endpoints.
+6. Publish exact build hash, runtime-config sequence, checkpoint set, migrations, and rollback.
+
+Rollback serves a previously signed compatible build/config. Never roll protocol semantics
+back across activation. Database migrations require tested backups; static deployment
+rollback cannot silently reuse an incompatible IndexedDB schema.
+
+## Backups and disaster recovery
+
+Back up onion service keys, signing keys (offline where applicable), content blobs/metadata,
+and minimal infrastructure config. The gateway has no ad index to back up; Core can be
+rebuilt. Quarterly restore drills verify content hashes and key access. Compromise response
+follows `security-privacy.md` and uses an offline recovery signing key.

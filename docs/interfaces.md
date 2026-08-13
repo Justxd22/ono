@@ -1,0 +1,136 @@
+# Interface contracts
+
+These logical interfaces are normative; concrete language syntax may adapt while keeping
+semantics and error classes stable.
+
+## Protocol core
+
+```ts
+type Network = 'mainnet' | 'signet' | 'regtest';
+type Scope = 'hourly' | 'daily' | 'weekly' | 'monthly';
+type ChainPosition = { height: number; txIndex: number; outputIndex: number };
+
+interface OnoProtocol {
+  currentSlots(network: Network, scope: Scope, tip: number): number[];
+  parseBlock(network: Network, rawBlock: Uint8Array): ParseResult;
+  rank(scope: Scope, epochStart: number, observations: Observation[]): Board;
+  encodeManifest(input: ManifestInput): Uint8Array;
+  verifyManifest(expectedHash: Bytes32, bytes: Uint8Array): Manifest;
+  encodeRecord(unsigned: UnsignedRecord, adSecret: SecretHandle): Bytes196;
+  verifyDelegation(onionKey: Bytes32, bytes: Uint8Array, atHeight: number): Delegation;
+}
+```
+
+Errors are typed as `Malformed`, `Unsupported`, `InvalidSignature`, `WrongNetwork`,
+`WrongEpoch`, `WrongSlot`, `ValueMismatch`, `BelowMinimum`, `NonCanonical`, `Overflow`,
+or `ResourceLimit`. No parser panics or returns partially trusted objects.
+
+## Bitcoin source
+
+```ts
+interface BitcoinSource {
+  readonly id: string;
+  readonly privacy: 'public' | 'local';
+  capabilities(): Promise<{ rawBlock: boolean; headers: boolean; broadcast: boolean }>;
+  tip(signal?: AbortSignal): Promise<{ height: number; hash: Hex32 }>;
+  blockHash(height: number, signal?: AbortSignal): Promise<Hex32>;
+  rawHeader(hash: Hex32, signal?: AbortSignal): Promise<Uint8Array>;
+  rawBlock(hash: Hex32, signal?: AbortSignal): Promise<Uint8Array>;
+  broadcast(rawTx: Uint8Array, signal?: AbortSignal): Promise<Txid>;
+}
+```
+
+Adapters normalize official Core-backed gateway, mempool.space Esplora, Blockstream
+Esplora, and loopback bridge responses. Each request has a timeout, byte ceiling,
+content-type check, cancellation signal, and structured provider diagnostic.
+
+The coordinator requires two independent configured sources to agree on each accepted
+hash. Built-in production defaults contain three sources; user overrides are visibly
+untrusted configuration. Agreement does not replace local header, proof-of-work,
+difficulty-transition, linkage, raw-block hash, and Merkle-root verification.
+
+## Official raw-chain gateway
+
+Versioned prefix: `/ono/v1/bitcoin/{network}`.
+
+| Method/path                  | Result                                              |
+| ---------------------------- | --------------------------------------------------- |
+| `GET /tip`                   | `{height, hash}`                                    |
+| `GET /block-height/{height}` | plain canonical block hash                          |
+| `GET /header/{hash}`         | raw 80-byte header                                  |
+| `GET /block/{hash}`          | raw Bitcoin block                                   |
+| `POST /tx`                   | txid after standardness and ONO-aware policy checks |
+
+Responses use strict CORS for the official origins, immutable caching for hash-addressed
+objects, short caching for tips/heights, bounded bodies, rate limits, and no user-level
+analytics logs. `POST /tx` accepts only a raw signed transaction of bounded size. It
+rejects a candidate ONO transaction whose encoded burn/output/timing semantics disagree;
+it never signs or edits transactions.
+
+## Content endpoints
+
+Onion origin:
+
+```text
+GET /.well-known/ono/content/{lowercase-sha256-hex}
+GET /.well-known/ono/v1/delegation.cbor
+```
+
+Official clearnet store:
+
+```text
+GET  /ono/v1/content/{lowercase-sha256-hex}
+PUT  /ono/v1/content/{lowercase-sha256-hex}
+```
+
+GET returns exact canonical bytes with `application/cbor`, `nosniff`, a byte limit, and
+content-addressed immutable caching. PUT accepts exact bytes only after the store verifies
+their hash and a one-confirmation ONO record committing to that hash. Upload authorization
+is a signed challenge by the record's ad key; it prevents arbitrary quota theft but does
+not change protocol validity. Inactive content is retained at least 90 days.
+
+## Delegation document
+
+Canonical CBOR top-level map:
+
+```text
+{ v: 1, onion_key: bstr(32), valid_from: uint,
+  valid_until: uint, ad_keys: [bstr(32), ...] }
+```
+
+There are one to three distinct ad keys. `valid_until > valid_from` and the span is at
+most 12,960 blocks; 4,320 blocks is recommended. The onion key must equal the hostname's
+derived key. The document is authoritative because it is fetched from the onion origin
+over an isolated Tor circuit, not because it carries an onion-key signature. Observation
+records include fetch time, chain height, endpoint, document hash, and status. Removal or
+key omission on a later fetch marks the earlier authorization revoked from that observation
+forward; historical on-chain signatures remain valid.
+
+## Loopback bridge RPC
+
+The bridge listens on random loopback port(s), never `0.0.0.0`, and uses an explicit
+pairing ceremony. Each paired origin receives a revocable random capability stored by the
+browser; every mutation requires that capability, exact allowed `Origin`, JSON content
+type, and anti-CSRF nonce. Methods are allowlisted:
+
+- `status`, `bitcoin.tip`, `bitcoin.blockHash`, `bitcoin.header`, `bitcoin.block`;
+- `bitcoin.utxos` for explicitly supplied payment addresses;
+- `tor.fetchDelegation`, `tor.fetchContent` with `.onion` and fixed-path restrictions;
+- `bundle.schedule`, `bundle.list`, `bundle.cancel`, `bundle.broadcastNow`;
+- `events.tail` with redacted structured events.
+
+It never exposes arbitrary HTTP proxying, filesystem paths, shell execution, wallet RPC,
+private keys, or arbitrary Bitcoin Core methods. Scheduled inputs are fully signed raw
+transactions whose txids and semantics are revalidated before persistence and broadcast.
+
+## Runtime configuration and registries
+
+The static application loads same-origin `/ono-runtime.json`, containing network,
+feature gates, official endpoints, and public signing-key IDs. Production builds reject
+mainnet activation overrides. Optional registry and safety-list documents are canonical
+JSON with sequence, issued/expiry times, payload, and detached Minisign signature. Clients
+reject rollback, expiry, unknown keys, and invalid signatures. User-pinned endpoints are
+kept separate and never represented as official.
+
+Safety entries identify onion public key or manifest hash, severity, reason code, short
+plain-text note, and expiry. They can warn/collapse only; the raw proof and rank remain.

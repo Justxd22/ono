@@ -1,0 +1,71 @@
+name: ono
+
+services:
+  web:
+    build:
+      context: ..
+      target: web
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /config:uid=1000,gid=1000,mode=0700
+      - /data:uid=1000,gid=1000,mode=0700
+    ports:
+      - '127.0.0.1:8080:8080'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    depends_on:
+      - gateway
+      - content-store
+
+  gateway:
+    build:
+      context: ..
+      target: native
+    command:
+      - gateway
+      - --network
+      - ${ONO_NETWORK:-signet}
+      - --bitcoin-rpc-url
+      - ${BITCOIN_RPC_URL:?set BITCOIN_RPC_URL}
+      - --allow-origin
+      - ${ONO_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      - --port
+      - '8080'
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - '127.0.0.1:8082:8080'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  content-store:
+    build:
+      context: ..
+      target: native
+    command:
+      - content-store
+      - --network
+      - ${ONO_NETWORK:-signet}
+      - --bitcoin-rpc-url
+      - ${BITCOIN_RPC_URL:?set BITCOIN_RPC_URL}
+      - --allow-origin
+      - ${ONO_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      - --root
+      - /var/lib/ono/content
+      - --port
+      - '8080'
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - content:/var/lib/ono/content
+    ports:
+      - '127.0.0.1:8083:8080'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  content:

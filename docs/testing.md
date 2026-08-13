@@ -1,0 +1,78 @@
+# Testing strategy
+
+Tests are part of the protocol contract. Fixtures use generated Signet/regtest identities
+and coins; never production onion addresses or secrets.
+
+## Protocol tests
+
+- Golden vectors for every payload field, signature domain, valid output script, onion v3
+  derivation, canonical manifest, and delegation document.
+- Boundary matrices at activation, every scope boundary, both slots, one block before/after,
+  overlapping scopes, and future epochs.
+- Negative vectors for every wrong length/value/network/version/flag/signature/epoch/slot,
+  multiple recognized outputs, noncanonical CBOR, malformed scripts, overflow, and media
+  limit.
+- Ranking vectors cover repeated burns, ties at each key, creative selection, deduplication,
+  unavailable manifests, and reorg removal.
+- Property tests for parser totality, encode/decode round trips, ordering transitivity,
+  checked sums, and arbitrary block/script bytes. Fuzz native parsers continuously.
+- Cross-language test: Rust native and packaged WASM consume identical vectors and emit
+  byte-identical normalized JSON/results.
+
+## Chain/source tests
+
+Use deterministic header/block fixtures plus regtest integration to cover difficulty and
+linkage checks, bad Merkle roots, equivocating providers, timeout/oversize responses,
+2-of-3 selection, quorum loss/recovery, checkpoint mismatch, deep/shallow reorgs, overlap
+deduplication, cancellation, and atomic cache updates.
+
+MSW simulates gateway/Esplora failures. No CI test depends on public endpoints.
+
+## Transaction and wallet tests
+
+- Golden PSBT v0 and finalized transactions for supported script types.
+- Primary/replacement/cancel shared inputs, locktime, replaceability, fee deltas, dust,
+  exact burn, output allowlists, and worst-case review totals.
+- Mutation tests alter every reviewed field after signing and must be rejected.
+- Mock wallet adapters cover absent/rejected/partial/corrupt responses and capability gaps.
+- Bitcoin Core regtest validates mempool replacement and height locks. Scenario tests cover
+  primary confirmation, replacement confirmation, cancel confirmation, missed window,
+  reorg, restart, and conflicting external spend.
+
+## Bridge and infrastructure tests
+
+Test loopback binding, origin pairing/revocation, CSRF, capability guessing, CORS preflight,
+body limits, fixed Tor paths, redirect rejection, SSRF attempts, SQLite permissions,
+restart-safe scheduling, duplicate broadcasts, and redacted logs. Gateway tests ensure no
+ad-list endpoint or persistent advertisement state appears.
+
+## UI tests
+
+- Testing Library for behavior and accessible names, not implementation structure.
+- Storybook stories for the state matrix in `design.md`, automated a11y checks, and local
+  deterministic Playwright screenshots.
+- End-to-end explorer cold scan, privacy/visual consent, reveal/verification, quorum loss,
+  offline cache, reorg, and all advertiser flow branches.
+- Keyboard-only, 200% zoom, narrow viewport, forced colors where practical, RTL fixture,
+  and `prefers-reduced-motion`.
+- First-class Firefox ESR/Tor Browser-compatible suite and Chromium suite.
+
+## Performance budgets
+
+On reference desktop hardware and an eight-block fixture: worker parsing/ranking should
+finish within 2 seconds after bytes arrive, main-thread tasks remain below 50 ms, and scan
+memory remains below 256 MiB. Initial compressed JS excluding WASM/fonts should target
+250 KiB; WASM target 500 KiB. Budgets are regression gates after baseline measurement,
+not reasons to weaken verification.
+
+## CI gates
+
+Every change runs formatting, lint, typecheck, unit, native/WASM vectors, audit, and build.
+PRs touching UI run browser/a11y/screenshots. Protocol, wallet, bridge, or source changes run
+regtest/integration/fuzz-smoke jobs. Release candidates run the full matrix, dependency and
+license scan, SBOM/provenance checks, reproducibility comparison, and signed-artifact smoke.
+
+Mainnet creator release additionally requires the documented independent security review
+with critical/high findings resolved and a continuous Signet soak with exercised recovery
+paths. The soak duration and evidence are recorded in a release ADR; minimum target is 30
+days and 100 complete bundles across all scopes.

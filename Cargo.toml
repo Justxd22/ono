@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/ono-protocol",
+  "crates/ono-wasm",
+  "crates/ono-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/ono-observatory/ono"
+rust-version = "1.85"
+
+[workspace.dependencies]
+axum = "0.8.6"
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
+base32 = "0.5.1"
+bitcoin = "0.32.7"
+clap = { version = "4.5.48", features = ["derive"] }
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+ed25519-dalek = "2.2.0"
+getrandom = { version = "0.3.3", features = ["wasm_js"] }
+hex = "0.4.3"
+minicbor = { version = "0.26.5", features = ["alloc", "derive"] }
+rand = "0.8.5"
+reqwest = { version = "0.12.23", default-features = false, features = ["json", "rustls-tls", "socks"] }
+rusqlite = { version = "0.37.0", features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde-wasm-bindgen = "0.6.5"
+sha2 = "0.10.9"
+sha3 = "0.10.8"
+thiserror = "2.0.17"
+tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+tower-http = { version = "0.6.6", features = ["cors", "limit", "trace"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+wasm-bindgen = "0.2.104"
+zeroize = "1.8.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

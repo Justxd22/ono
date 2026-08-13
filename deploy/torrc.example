@@ -1,0 +1,6 @@
+HiddenServiceDir /var/lib/tor/ono/
+HiddenServiceVersion 3
+HiddenServicePort 80 127.0.0.1:8080
+
+# Run gateway/content endpoints as separate onion services only when the runtime registry
+# explicitly points to them. Do not redirect between clearnet and onion origins.

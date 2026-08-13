@@ -1,0 +1,630 @@
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clap::Args;
+use ono_protocol::{DelegationV1, ManifestV1, decode_onion_v3};
+use rand::RngCore;
+use reqwest::Client;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+#[derive(Debug, Args)]
+pub struct BridgeArgs {
+    /// Exact browser origin allowed to pair and call RPC.
+    #[arg(long, default_value = "http://127.0.0.1:5173")]
+    allow_origin: String,
+    /// Loopback TCP port, or zero for an ephemeral port.
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+    /// `SQLite` schedule database.
+    #[arg(long, default_value = "ono-bridge.sqlite")]
+    database: PathBuf,
+    /// Optional Bitcoin Core-compatible JSON-RPC endpoint used by the scheduler.
+    #[arg(long)]
+    bitcoin_rpc_url: Option<String>,
+    /// Optional `SOCKS5h` proxy for fixed-path onion evidence fetches.
+    #[arg(long)]
+    tor_proxy: Option<String>,
+}
+
+#[derive(Clone)]
+struct BridgeState {
+    allowed_origin: String,
+    pairing_hash: [u8; 32],
+    auth: Arc<Mutex<Option<Auth>>>,
+    database: PathBuf,
+    rpc_url: Option<String>,
+    client: Client,
+    tor_client: Option<Client>,
+}
+
+#[derive(Clone)]
+struct Auth {
+    capability_hash: [u8; 32],
+    csrf_hash: [u8; 32],
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    code: String,
+}
+
+#[derive(Serialize)]
+struct PairResponse {
+    capability: String,
+    csrf: String,
+}
+
+#[derive(Deserialize)]
+struct RpcRequest {
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct RpcResponse {
+    result: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct ScheduleParams {
+    role: String,
+    raw_tx_hex: String,
+    trigger_height: u32,
+}
+
+#[derive(Serialize)]
+struct ScheduleRow {
+    id: i64,
+    role: String,
+    txid: String,
+    trigger_height: u32,
+    state: String,
+    last_error: Option<String>,
+}
+
+pub async fn run(args: BridgeArgs) -> Result<(), Box<dyn std::error::Error>> {
+    validate_origin(&args.allow_origin)?;
+    initialize_database(&args.database)?;
+    restrict_database_permissions(&args.database)?;
+    let pairing_code = random_hex(16);
+    if let Some(proxy) = args.tor_proxy.as_deref() {
+        validate_tor_proxy(proxy)?;
+    }
+    let tor_client = args
+        .tor_proxy
+        .as_deref()
+        .map(|proxy| {
+            Client::builder()
+                .proxy(reqwest::Proxy::all(proxy)?)
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+        })
+        .transpose()?;
+    let state = BridgeState {
+        allowed_origin: args.allow_origin.clone(),
+        pairing_hash: hash(pairing_code.as_bytes()),
+        auth: Arc::new(Mutex::new(None)),
+        database: args.database,
+        rpc_url: args.bitcoin_rpc_url,
+        client: Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?,
+        tor_client,
+    };
+    let scheduler_state = state.clone();
+    tokio::spawn(async move { scheduler_loop(scheduler_state).await });
+
+    let allowed_origin: axum::http::HeaderValue = args.allow_origin.parse()?;
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/pair", post(pair))
+        .route("/rpc", post(rpc))
+        .layer(DefaultBodyLimit::max(512 * 1024))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(allowed_origin)
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([
+                    axum::http::header::AUTHORIZATION,
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderName::from_static("x-ono-csrf"),
+                ]),
+        )
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+    let listener =
+        TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), args.port)).await?;
+    println!("ONO bridge listening on http://{}", listener.local_addr()?);
+    println!("Allowed origin: {}", args.allow_origin);
+    println!("One-time pairing code: {pairing_code}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "service": "ono-bridge", "version": 1 }))
+}
+
+async fn pair(
+    State(state): State<BridgeState>,
+    headers: HeaderMap,
+    Json(request): Json<PairRequest>,
+) -> Result<Json<PairResponse>, (StatusCode, String)> {
+    require_origin(&state, &headers)?;
+    if hash(request.code.as_bytes()) != state.pairing_hash {
+        return Err((StatusCode::UNAUTHORIZED, "invalid pairing code".into()));
+    }
+    let capability = random_hex(32);
+    let csrf = random_hex(32);
+    *state.auth.lock().map_err(internal)? = Some(Auth {
+        capability_hash: hash(capability.as_bytes()),
+        csrf_hash: hash(csrf.as_bytes()),
+    });
+    Ok(Json(PairResponse { capability, csrf }))
+}
+
+async fn rpc(
+    State(state): State<BridgeState>,
+    headers: HeaderMap,
+    Json(request): Json<RpcRequest>,
+) -> Result<Json<RpcResponse>, (StatusCode, String)> {
+    authorize(&state, &headers)?;
+    let result = match request.method.as_str() {
+        "status" => serde_json::json!({ "paired": true, "scheduler": state.rpc_url.is_some() }),
+        "bundle.schedule" => schedule(&state, request.params)?,
+        "bundle.list" => serde_json::to_value(list(&state).map_err(internal)?).map_err(internal)?,
+        "bundle.cancel" => cancel(&state, &request.params)?,
+        "bundle.broadcastNow" => broadcast_now(&state, request.params).await?,
+        "tor.fetchDelegation" => fetch_delegation(&state, request.params).await?,
+        "tor.fetchContent" => fetch_content(&state, request.params).await?,
+        _ => return Err((StatusCode::BAD_REQUEST, "method is not allowlisted".into())),
+    };
+    Ok(Json(RpcResponse { result }))
+}
+
+async fn fetch_delegation(
+    state: &BridgeState,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let hostname = required_string(&value, "hostname")?;
+    decode_onion_v3(hostname).map_err(bad_request)?;
+    let bytes = tor_get(
+        state,
+        &format!("http://{hostname}/.well-known/ono/v1/delegation.cbor"),
+        1_024,
+    )
+    .await?;
+    DelegationV1::parse_canonical(&bytes).map_err(bad_request)?;
+    Ok(serde_json::json!({ "bytes_hex": hex::encode(bytes) }))
+}
+
+async fn fetch_content(
+    state: &BridgeState,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let hostname = required_string(&value, "hostname")?;
+    decode_onion_v3(hostname).map_err(bad_request)?;
+    let content_hash = required_string(&value, "hash")?;
+    if content_hash.len() != 64
+        || !content_hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid lowercase content hash".into(),
+        ));
+    }
+    let bytes = tor_get(
+        state,
+        &format!("http://{hostname}/.well-known/ono/content/{content_hash}"),
+        ono_protocol::MAX_MANIFEST_BYTES,
+    )
+    .await?;
+    let manifest = ManifestV1::parse_canonical(&bytes).map_err(bad_request)?;
+    if hex::encode(manifest.hash().map_err(bad_request)?) != content_hash {
+        return Err((StatusCode::BAD_REQUEST, "content hash mismatch".into()));
+    }
+    Ok(serde_json::json!({ "bytes_hex": hex::encode(bytes) }))
+}
+
+async fn tor_get(
+    state: &BridgeState,
+    url: &str,
+    limit: usize,
+) -> Result<Vec<u8>, (StatusCode, String)> {
+    let client = state.tor_client.as_ref().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Tor proxy is not configured".into(),
+    ))?;
+    let mut response = client.get(url).send().await.map_err(internal)?;
+    if !response.status().is_success() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("onion returned HTTP {}", response.status()),
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "onion response exceeds limit".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(internal)? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "onion response exceeds limit".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn required_string<'a>(
+    value: &'a serde_json::Value,
+    field: &str,
+) -> Result<&'a str, (StatusCode, String)> {
+    value
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .ok_or((StatusCode::BAD_REQUEST, format!("missing {field}")))
+}
+
+fn schedule(
+    state: &BridgeState,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let request: ScheduleParams = serde_json::from_value(value).map_err(bad_request)?;
+    if !matches!(request.role.as_str(), "primary" | "replacement" | "cancel") {
+        return Err((StatusCode::BAD_REQUEST, "invalid bundle role".into()));
+    }
+    let raw = hex::decode(&request.raw_tx_hex).map_err(bad_request)?;
+    if raw.is_empty() || raw.len() > 400_000 {
+        return Err((StatusCode::BAD_REQUEST, "invalid transaction size".into()));
+    }
+    let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&raw)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "malformed transaction".into()))?;
+    if transaction
+        .input
+        .iter()
+        .all(|input| input.script_sig.is_empty() && input.witness.is_empty())
+    {
+        return Err((StatusCode::BAD_REQUEST, "transaction is not signed".into()));
+    }
+    let txid = transaction.compute_txid().to_string();
+    let connection = Connection::open(&state.database).map_err(internal)?;
+    connection
+        .execute(
+            "INSERT INTO schedules(role, txid, raw_tx_hex, trigger_height, state) VALUES(?1,?2,?3,?4,'scheduled')",
+            params![request.role, txid, request.raw_tx_hex.to_lowercase(), request.trigger_height],
+        )
+        .map_err(internal)?;
+    Ok(serde_json::json!({ "id": connection.last_insert_rowid(), "txid": txid }))
+}
+
+fn list(state: &BridgeState) -> Result<Vec<ScheduleRow>, rusqlite::Error> {
+    let connection = Connection::open(&state.database)?;
+    let mut statement = connection.prepare(
+        "SELECT id, role, txid, trigger_height, state, last_error FROM schedules ORDER BY id",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(ScheduleRow {
+                id: row.get(0)?,
+                role: row.get(1)?,
+                txid: row.get(2)?,
+                trigger_height: row.get(3)?,
+                state: row.get(4)?,
+                last_error: row.get(5)?,
+            })
+        })?
+        .collect()
+}
+
+fn cancel(
+    state: &BridgeState,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or((StatusCode::BAD_REQUEST, "missing schedule id".into()))?;
+    let connection = Connection::open(&state.database).map_err(internal)?;
+    let changed = connection
+        .execute(
+            "UPDATE schedules SET state='cancelled' WHERE id=?1 AND state='scheduled'",
+            [id],
+        )
+        .map_err(internal)?;
+    Ok(serde_json::json!({ "cancelled": changed == 1 }))
+}
+
+async fn broadcast_now(
+    state: &BridgeState,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or((StatusCode::BAD_REQUEST, "missing schedule id".into()))?;
+    broadcast_schedule(state, id).await.map_err(internal)?;
+    Ok(serde_json::json!({ "broadcast": true }))
+}
+
+async fn scheduler_loop(state: BridgeState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        interval.tick().await;
+        let Some(_) = state.rpc_url else { continue };
+        let Ok(height) = core_rpc::<u32>(&state, "getblockcount", serde_json::json!([])).await
+        else {
+            continue;
+        };
+        let ids = {
+            let Ok(connection) = Connection::open(&state.database) else {
+                continue;
+            };
+            let Ok(mut statement) = connection.prepare(
+                "SELECT id FROM schedules WHERE state='scheduled' AND trigger_height<=?1 ORDER BY trigger_height,id",
+            ) else { continue };
+            let Ok(rows) = statement.query_map([height], |row| row.get::<_, i64>(0)) else {
+                continue;
+            };
+            rows.filter_map(Result::ok).collect::<Vec<_>>()
+        };
+        for id in ids {
+            let _ = broadcast_schedule(&state, id).await;
+        }
+    }
+}
+
+async fn broadcast_schedule(
+    state: &BridgeState,
+    id: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let raw: String = {
+        let connection = Connection::open(&state.database)?;
+        connection.query_row(
+            "SELECT raw_tx_hex FROM schedules WHERE id=?1 AND state='scheduled'",
+            [id],
+            |row| row.get(0),
+        )?
+    };
+    let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&hex::decode(&raw)?)?;
+    if !inputs_remain_unspent_on_chain(state, &transaction).await? {
+        halt_conflicting_schedules(state, &transaction)?;
+        return Err("a shared input confirmed or was spent externally; bundle halted".into());
+    }
+    match core_rpc::<String>(state, "sendrawtransaction", serde_json::json!([raw])).await {
+        Ok(txid) => {
+            Connection::open(&state.database)?.execute(
+                "UPDATE schedules SET state='broadcast', txid=?2, last_error=NULL WHERE id=?1",
+                params![id, txid],
+            )?;
+            Ok(())
+        }
+        Err(error) => {
+            Connection::open(&state.database)?.execute(
+                "UPDATE schedules SET last_error=?2 WHERE id=?1",
+                params![id, error.to_string()],
+            )?;
+            Err(error)
+        }
+    }
+}
+
+async fn inputs_remain_unspent_on_chain(
+    state: &BridgeState,
+    transaction: &bitcoin::Transaction,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    for input in &transaction.input {
+        let result: Option<serde_json::Value> = core_rpc(
+            state,
+            "gettxout",
+            serde_json::json!([
+                input.previous_output.txid.to_string(),
+                input.previous_output.vout,
+                false
+            ]),
+        )
+        .await?;
+        if result.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn halt_conflicting_schedules(
+    state: &BridgeState,
+    spent: &bitcoin::Transaction,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let spent_inputs = spent
+        .input
+        .iter()
+        .map(|input| input.previous_output)
+        .collect::<Vec<_>>();
+    let connection = Connection::open(&state.database)?;
+    let rows = {
+        let mut statement = connection.prepare(
+            "SELECT id, raw_tx_hex FROM schedules WHERE state IN ('scheduled','broadcast')",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (row_id, raw_hex) in rows {
+        let Ok(raw) = hex::decode(raw_hex) else {
+            continue;
+        };
+        let Ok(candidate) = bitcoin::consensus::deserialize::<bitcoin::Transaction>(&raw) else {
+            continue;
+        };
+        if candidate
+            .input
+            .iter()
+            .any(|input| spent_inputs.contains(&input.previous_output))
+        {
+            connection.execute(
+                "UPDATE schedules SET state='halted', last_error='shared input is spent on the canonical chain' WHERE id=?1",
+                [row_id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+async fn core_rpc<T: serde::de::DeserializeOwned>(
+    state: &BridgeState,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let url = state
+        .rpc_url
+        .as_ref()
+        .ok_or("Bitcoin RPC is not configured")?;
+    let response = state
+        .client
+        .post(url)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0", "id": "ono-bridge", "method": method, "params": params
+        }))
+        .send()
+        .await?
+        .error_for_status()?;
+    let value: serde_json::Value = response.json().await?;
+    if !value["error"].is_null() {
+        return Err(format!("Bitcoin RPC error: {}", value["error"]).into());
+    }
+    Ok(serde_json::from_value(value["result"].clone())?)
+}
+
+fn initialize_database(path: &Path) -> Result<(), rusqlite::Error> {
+    Connection::open(path)?.execute_batch(
+        "PRAGMA journal_mode=WAL;
+         CREATE TABLE IF NOT EXISTS schedules(
+           id INTEGER PRIMARY KEY, role TEXT NOT NULL, txid TEXT NOT NULL,
+           raw_tx_hex TEXT NOT NULL, trigger_height INTEGER NOT NULL,
+           state TEXT NOT NULL, last_error TEXT
+         );",
+    )
+}
+
+#[cfg(unix)]
+fn restrict_database_permissions(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+#[cfg(not(unix))]
+fn restrict_database_permissions(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn validate_origin(origin: &str) -> Result<(), &'static str> {
+    if origin.starts_with("http://127.0.0.1:")
+        || origin.starts_with("http://localhost:")
+        || origin.starts_with("https://")
+    {
+        Ok(())
+    } else {
+        Err("allow-origin must be an exact HTTP loopback or HTTPS origin")
+    }
+}
+fn validate_tor_proxy(proxy: &str) -> Result<(), &'static str> {
+    let authority = proxy
+        .strip_prefix("socks5h://")
+        .ok_or("Tor proxy must use socks5h:// for proxy-side DNS resolution")?;
+    let (host, port) = authority
+        .rsplit_once(':')
+        .ok_or("Tor proxy must include a port")?;
+    if !matches!(host, "127.0.0.1" | "localhost")
+        || port.parse::<u16>().ok().filter(|port| *port > 0).is_none()
+    {
+        return Err("Tor proxy must be a loopback socks5h endpoint");
+    }
+    Ok(())
+}
+fn require_origin(state: &BridgeState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+    if headers.get("origin").and_then(|value| value.to_str().ok()) != Some(&state.allowed_origin) {
+        return Err((StatusCode::FORBIDDEN, "origin is not paired".into()));
+    }
+    Ok(())
+}
+fn authorize(state: &BridgeState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+    require_origin(state, headers)?;
+    let bearer = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or((StatusCode::UNAUTHORIZED, "missing capability".into()))?;
+    let csrf = headers
+        .get("x-ono-csrf")
+        .and_then(|value| value.to_str().ok())
+        .ok_or((StatusCode::FORBIDDEN, "missing CSRF token".into()))?;
+    let auth = state
+        .auth
+        .lock()
+        .map_err(internal)?
+        .clone()
+        .ok_or((StatusCode::UNAUTHORIZED, "bridge is not paired".into()))?;
+    if hash(bearer.as_bytes()) != auth.capability_hash || hash(csrf.as_bytes()) != auth.csrf_hash {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "invalid bridge authorization".into(),
+        ));
+    }
+    Ok(())
+}
+fn random_hex(bytes: usize) -> String {
+    let mut value = vec![0_u8; bytes];
+    rand::thread_rng().fill_bytes(&mut value);
+    hex::encode(value)
+}
+fn hash(value: &[u8]) -> [u8; 32] {
+    Sha256::digest(value).into()
+}
+fn bad_request(error: impl std::fmt::Display) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, error.to_string())
+}
+fn internal(error: impl std::fmt::Display) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+}
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tor_proxy_requires_proxy_dns_and_loopback() {
+        assert!(validate_tor_proxy("socks5h://127.0.0.1:9050").is_ok());
+        assert!(validate_tor_proxy("socks5://127.0.0.1:9050").is_err());
+        assert!(validate_tor_proxy("socks5h://example.com:9050").is_err());
+        assert!(validate_tor_proxy("socks5h://127.0.0.1:0").is_err());
+    }
+}

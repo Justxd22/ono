@@ -1,0 +1,12 @@
+{
+  "network": "signet",
+  "mainnetCreatorEnabled": false,
+  "telemetry": false,
+  "build": "development",
+  "sources": [
+    { "id": "mempool-space", "kind": "esplora", "url": "https://mempool.space/signet/api" },
+    { "id": "blockstream", "kind": "esplora", "url": "https://blockstream.info/signet/api" },
+    { "id": "official-raw", "kind": "ono-gateway", "url": "/ono/v1/bitcoin" }
+  ],
+  "contentStores": [{ "id": "official", "url": "/ono/v1/content" }]
+}

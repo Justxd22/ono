@@ -15,7 +15,7 @@ operational evidence.
 | P0.1   | Complete | —                                                                       |
 | P0.2   | Complete | —                                                                       |
 | P1.1   | Complete | —                                                                       |
-| P1.2   | Partial  | Expand fuzz/property and golden-vector corpus                           |
+| P1.2   | Complete | —                                                                       |
 | P1.3   | Complete | —                                                                       |
 | P2.1   | Partial  | Broaden deterministic failure/reorg fixtures                            |
 | P2.2   | Complete | —                                                                       |
@@ -53,7 +53,7 @@ Implement network/scope constants, activation-relative epochs/slots, onion v3 en
 record encode/strict parse/signature, manifest/delegation canonical CBOR, typed errors, and
 golden/negative/property tests in `ono-protocol`.
 
-### P1.2 Block validity and ranking — partial
+### P1.2 Block validity and ranking — complete
 
 Parse raw blocks, bind output value, validate positions, deduplicate, aggregate, order,
 select creative, and handle checked overflow/reorg snapshots. Acceptance: full protocol

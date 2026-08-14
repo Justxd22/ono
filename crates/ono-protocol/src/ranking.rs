@@ -93,3 +93,79 @@ pub fn rank_observations(observations: &[Observation]) -> Result<Vec<BoardEntry>
     });
     Ok(entries)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Network, RecordV1, Scope};
+    use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn ranking_is_permutation_invariant_and_deduplicates_earliest_position() {
+        let mut observations = vec![
+            observation(1, 4_000, 2, 1, 1, 1),
+            observation(1, 2_000, 3, 2, 2, 2),
+            observation(2, 6_000, 1, 3, 3, 3),
+            observation(3, 6_000, 1, 4, 4, 4),
+        ];
+        let mut later_duplicate = observations[0].clone();
+        later_duplicate.position.height = 2;
+        later_duplicate.position.tx_index = 99;
+        observations.push(later_duplicate);
+        let expected = rank_observations(&observations).unwrap();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(expected[0].onion_key, [2; 32]);
+        assert_eq!(expected[1].onion_key, [3; 32]);
+        assert_eq!(expected[2].total_burn_sats, 6_000);
+        assert_eq!(expected[2].contribution_count, 2);
+        assert_eq!(expected[2].earliest_position.tx_index, 2);
+        assert_eq!(expected[2].latest_position.tx_index, 3);
+
+        observations.reverse();
+        assert_eq!(rank_observations(&observations).unwrap(), expected);
+        observations.rotate_left(2);
+        assert_eq!(rank_observations(&observations).unwrap(), expected);
+    }
+
+    #[test]
+    fn aggregation_overflow_fails_closed() {
+        let observations = [
+            observation(1, u64::MAX, 1, 1, 1, 1),
+            observation(1, 1, 2, 2, 2, 2),
+        ];
+        assert_eq!(
+            rank_observations(&observations),
+            Err(ProtocolError::Overflow)
+        );
+    }
+
+    fn observation(
+        onion: u8,
+        burn_sats: u64,
+        tx_index: u32,
+        txid: u8,
+        manifest: u8,
+        nonce: u8,
+    ) -> Observation {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        Observation {
+            record: RecordV1 {
+                network: Network::Regtest,
+                scope: Scope::Hourly,
+                epoch_start: 0,
+                burn_sats,
+                nonce: [nonce; 16],
+                onion_key: [onion; 32],
+                ad_key: key.verifying_key().to_bytes(),
+                manifest_hash: [manifest; 32],
+            }
+            .sign(&key),
+            position: ChainPosition {
+                height: 1,
+                tx_index,
+                output_index: 0,
+            },
+            txid: [txid; 32],
+        }
+    }
+}

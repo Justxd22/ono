@@ -184,6 +184,7 @@ fn cbor_decode_error(_: minicbor::decode::Error) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
 
     fn fixture() -> DelegationV1 {
         DelegationV1 {
@@ -211,5 +212,17 @@ mod tests {
         delegation = fixture();
         delegation.valid_until = delegation.valid_from + MAX_DELEGATION_SPAN + 1;
         assert!(delegation.encode_canonical().is_err());
+    }
+
+    #[test]
+    fn arbitrary_delegation_cbor_fails_closed_without_panicking() {
+        let mut rng = StdRng::seed_from_u64(0x4f4e_4f00_4445_4c45);
+        for _ in 0..5_000 {
+            let mut bytes = vec![0_u8; rng.gen_range(0..=2_048)];
+            rng.fill_bytes(&mut bytes);
+            if let Ok(delegation) = DelegationV1::parse_canonical(&bytes) {
+                assert_eq!(delegation.encode_canonical().unwrap(), bytes);
+            }
+        }
     }
 }

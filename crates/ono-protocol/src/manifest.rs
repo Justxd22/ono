@@ -276,6 +276,7 @@ fn cbor_decode_error(_: minicbor::decode::Error) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
 
     fn fixture() -> ManifestV1 {
         ManifestV1 {
@@ -306,5 +307,17 @@ mod tests {
         manifest = fixture();
         manifest.icon = Some(b"<svg/>".to_vec());
         assert!(manifest.encode_canonical().is_err());
+    }
+
+    #[test]
+    fn arbitrary_manifest_cbor_fails_closed_without_panicking() {
+        let mut rng = StdRng::seed_from_u64(0x4f4e_4f00_4d41_4e49);
+        for _ in 0..5_000 {
+            let mut bytes = vec![0_u8; rng.gen_range(0..=4_096)];
+            rng.fill_bytes(&mut bytes);
+            if let Ok(manifest) = ManifestV1::parse_canonical(&bytes) {
+                assert_eq!(manifest.encode_canonical().unwrap(), bytes);
+            }
+        }
     }
 }

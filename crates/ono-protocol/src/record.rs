@@ -221,6 +221,20 @@ mod tests {
     }
 
     #[test]
+    fn every_single_byte_mutation_of_a_signed_record_fails_closed() {
+        let (record, key) = fixture();
+        let original = record.sign(&key).encode();
+        for index in 0..PAYLOAD_LEN {
+            let mut mutated = original;
+            mutated[index] ^= 0x01;
+            assert!(
+                SignedRecordV1::parse(&mutated).is_err(),
+                "mutation at byte {index} was accepted"
+            );
+        }
+    }
+
+    #[test]
     fn output_and_slot_are_checked() {
         let (record, _) = fixture();
         assert!(

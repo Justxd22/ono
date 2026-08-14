@@ -143,6 +143,7 @@ fn extract_v1_payload(script: &[u8]) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -206,6 +207,16 @@ mod tests {
             );
             assert_eq!(hex::encode(actual.ad_key), expected.ad_key_hex);
             assert_eq!(actual.contribution_count, expected.contribution_count);
+        }
+    }
+
+    #[test]
+    fn arbitrary_block_bytes_never_panic_or_escape_resource_bounds() {
+        let mut rng = StdRng::seed_from_u64(0x4f4e_4f00_424c_4f43);
+        for _ in 0..10_000 {
+            let mut bytes = vec![0_u8; rng.gen_range(0..=2_048)];
+            rng.fill_bytes(&mut bytes);
+            let _ = parse_block_observations(Network::Regtest, 1, &bytes);
         }
     }
 }

@@ -7,6 +7,7 @@ import {
 } from '@ono/source-adapters';
 import init, { encodeOnion, verifyDelegation, verifyManifest } from './ono-wasm/ono_wasm';
 import { bridgeRpc, loadBridgeSession, type BridgeSession } from './bridgeClient';
+import { loadDelegation, loadManifest, saveDelegation, saveManifest } from './db';
 import type { BoardEntry } from './useScanner';
 import type { SafetyEntry } from './useScanner';
 
@@ -93,6 +94,21 @@ export function ProofDialog({
       try {
         wasmReady ??= init();
         await wasmReady;
+        const cached = await loadManifest(hash);
+        if (cached) {
+          try {
+            setManifest(
+              verifyManifest(hexBytes(hash), Uint8Array.from(cached.bytes)) as ManifestValue,
+            );
+            setContentDetail(
+              `Hash reverified from local cache · originally via ${cached.storeId} · ${formatAge(cached.verifiedAt)}`,
+            );
+            setContentState('verified');
+            return;
+          } catch {
+            // A corrupt or obsolete cache entry is never trusted; continue with a fresh fetch.
+          }
+        }
         const adapters = stores.map(
           ({ id, url }) =>
             new HttpHashContentStore(id, 'clearnet', new URL(url, window.location.origin).href),
@@ -104,6 +120,12 @@ export function ProofDialog({
           controller.signal,
         );
         setManifest(result.manifest);
+        await saveManifest({
+          hash,
+          bytes: result.bytes,
+          verifiedAt: Date.now(),
+          storeId: result.storeId,
+        });
         setContentDetail(`Hash verified via ${result.storeId}`);
         setContentState('verified');
       } catch (error) {
@@ -116,7 +138,7 @@ export function ProofDialog({
     return () => controller.abort();
   }, [creativeAllowed, hash, stores]);
 
-  async function verifyServiceControl(path: 'bridge' | 'direct') {
+  async function verifyServiceControl(path: 'bridge' | 'direct', force = false) {
     if (path === 'bridge' && !bridgeSession) {
       setOwnership('failed');
       setOwnershipDetail('Pair the local bridge in Advertiser Studio first');
@@ -130,6 +152,27 @@ export function ProofDialog({
       wasmReady ??= init();
       await wasmReady;
       const hostname = encodeOnion(new Uint8Array(entry.onion_key));
+      const observationKey = `${onionKey}:${adKey}`;
+      if (!force) {
+        const cached = await loadDelegation(observationKey);
+        if (cached && Date.now() - cached.observedAt < 24 * 60 * 60 * 1000) {
+          try {
+            verifyDelegation(
+              Uint8Array.from(cached.bytes),
+              new Uint8Array(entry.onion_key),
+              new Uint8Array(entry.ad_key),
+              tip,
+            );
+            setOwnership('observed');
+            setOwnershipDetail(
+              `Locally reverified observation from ${formatAge(cached.observedAt)} · originally over ${cached.transport}`,
+            );
+            return;
+          } catch {
+            // Expired/revoked-at-this-height observations fall through to a live fetch.
+          }
+        }
+      }
       const bytes =
         path === 'bridge'
           ? hexBytes(
@@ -142,12 +185,14 @@ export function ProofDialog({
               ).bytes_hex,
             )
           : await fetchDirectDelegation(hostname);
-      verifyDelegation(
+      verifyDelegation(bytes, new Uint8Array(entry.onion_key), new Uint8Array(entry.ad_key), tip);
+      await saveDelegation({
+        key: observationKey,
         bytes,
-        new Uint8Array(entry.onion_key),
-        new Uint8Array(entry.ad_key),
-        entry.latest_position.height,
-      );
+        observedAt: Date.now(),
+        height: tip,
+        transport: path,
+      });
       setOwnership('observed');
       setOwnershipDetail(
         `Authorization observed from ${hostname} over ${path === 'bridge' ? 'the paired Tor bridge' : "this browser's direct network path"}`,
@@ -172,6 +217,12 @@ export function ProofDialog({
       });
       const bytes = hexBytes(result.bytes_hex);
       setManifest(verifyManifest(hexBytes(hash), bytes) as ManifestValue);
+      await saveManifest({
+        hash,
+        bytes,
+        verifiedAt: Date.now(),
+        storeId: 'paired Tor bridge',
+      });
       setContentState('verified');
       setContentDetail('Hash verified via the paired Tor bridge');
     } catch (error) {
@@ -248,6 +299,11 @@ export function ProofDialog({
           >
             {ownership === 'loading' ? 'VERIFYING OVER TOR…' : 'VERIFY ONION DELEGATION'}
           </Button>
+          {bridgeSession && ownership === 'observed' && (
+            <Button onClick={() => void verifyServiceControl('bridge', true)}>
+              REFRESH DELEGATION OVER TOR
+            </Button>
+          )}
           {bridgeSession && (
             <Button
               onClick={() => void fetchCreativeOverBridge()}
@@ -339,4 +395,13 @@ async function fetchDirectDelegation(hostname: string): Promise<Uint8Array> {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length > 1_024) throw new Error('Delegation exceeds 1 KiB');
   return bytes;
+}
+
+function formatAge(timestamp: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }

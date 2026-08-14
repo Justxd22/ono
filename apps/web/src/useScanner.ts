@@ -79,6 +79,7 @@ export type ScannerState =
       observations: number;
       contentStores: Array<{ id: string; url: string }>;
       safetyEntries: SafetyEntry[];
+      verifiedAt: number;
       chainTransition?: 'reorg';
     }
   | { status: 'frozen'; error: string; previous?: Extract<ScannerState, { status: 'ready' }> };
@@ -138,6 +139,7 @@ export function useScanner(): ScannerState {
             observations: cached.observations,
             contentStores: selectedStores,
             safetyEntries,
+            verifiedAt: cached.verifiedAt,
           };
         }
         setState({
@@ -188,13 +190,14 @@ export function useScanner(): ScannerState {
           ...parsed,
           contentStores: selectedStores,
           safetyEntries,
+          verifiedAt: Date.now(),
           ...(reorg ? { chainTransition: 'reorg' as const } : {}),
         };
         lastReady.current = ready;
         setState(ready);
         await saveCachedSnapshot({
           network: config.network,
-          verifiedAt: Date.now(),
+          verifiedAt: ready.verifiedAt,
           snapshot,
           boards: parsed.boards,
           observations: parsed.observations,

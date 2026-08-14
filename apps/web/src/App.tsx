@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Panel, StatusDot } from '@ono/ui';
 import { boardForScope, useScanner, type BoardEntry, type SafetyEntry } from './useScanner';
 import { Studio } from './Studio';
 import { ProofDialog } from './ProofDialog';
+import { clearAllLocalData, loadPreference, savePreference } from './db';
 
 type Scope = 'Hourly' | 'Daily' | 'Weekly' | 'Monthly';
 const scopes: Scope[] = ['Hourly', 'Daily', 'Weekly', 'Monthly'];
@@ -31,6 +32,31 @@ export function App() {
     presentEntry(entry, live?.snapshot.tip.height ?? 0, live?.safetyEntries ?? []),
   );
   const epoch = live?.snapshot.epochs[scopeKey];
+
+  useEffect(() => {
+    void loadPreference('creative-mode').then((value) => {
+      if (value === 'visual') setPrivacy(false);
+    });
+  }, []);
+
+  function togglePrivacy() {
+    setPrivacy((current) => {
+      const next = !current;
+      void savePreference('creative-mode', next ? 'private' : 'visual');
+      return next;
+    });
+  }
+
+  async function clearLocalData() {
+    if (
+      !window.confirm(
+        'Delete all ONO drafts, cached proofs, preferences, and rollback floors from this browser?',
+      )
+    )
+      return;
+    await clearAllLocalData();
+    window.location.reload();
+  }
 
   return (
     <div className="app-shell" id="top">
@@ -150,9 +176,13 @@ export function App() {
               </div>
               <div>
                 <span className="label">CREATIVE</span>
-                <button className="text-button" onClick={() => setPrivacy((value) => !value)}>
+                <button className="text-button" onClick={togglePrivacy}>
                   {privacy ? 'PRIVACY MODE' : 'VISUAL MODE'}
                 </button>
+              </div>
+              <div>
+                <span className="label">VERIFIED</span>
+                <strong>{live ? new Date(live.verifiedAt).toLocaleTimeString() : '—'}</strong>
               </div>
             </Panel>
 
@@ -241,6 +271,9 @@ export function App() {
         <span>ONO / ONION NETWORK OBSERVATORY</span>
         <span>NO TELEMETRY · VERIFY, DON'T TRUST</span>
         <span>AGPL-3.0</span>
+        <button className="text-button" onClick={() => void clearLocalData()}>
+          CLEAR LOCAL DATA
+        </button>
       </footer>
     </div>
   );

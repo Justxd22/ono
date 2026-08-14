@@ -54,3 +54,18 @@ test('PWA metadata and reduced-motion behavior are present', async ({ page, cont
   ).toBe('none');
   expect((await context.cookies()).length).toBe(0);
 });
+
+test('privacy consent persists and local data can be fully reset', async ({ page }) => {
+  await page.goto('/');
+  const mode = page.getByRole('button', { name: 'PRIVACY MODE' });
+  await expect(mode).toBeVisible();
+  await mode.click();
+  await expect(page.getByRole('button', { name: 'VISUAL MODE' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'VISUAL MODE' })).toBeVisible();
+
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'CLEAR LOCAL DATA' }).click();
+  await expect(page.getByRole('button', { name: 'PRIVACY MODE' })).toBeVisible();
+});

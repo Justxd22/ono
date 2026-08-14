@@ -495,6 +495,101 @@ export async function scanCurrentSlots(
   };
 }
 
+/**
+ * Fetches one explicitly requested, completed epoch for a single scope. Historical scans
+ * use the same source quorum, block-hash checks, and canonical header proof as live scans.
+ */
+export async function scanEpochSlots(
+  network: OnoNetwork,
+  sources: readonly BitcoinSource[],
+  scope: OnoScope,
+  epochStart: number,
+  signal?: AbortSignal,
+  checkpoint?: HeaderCheckpoint,
+): Promise<ScanSnapshot> {
+  if (sources.length < 2)
+    throw new SourceError('quorum', 'unsupported', 'At least two independent sources are required');
+  const activation = ACTIVATION_HEIGHTS[network];
+  const period = PERIODS[scope];
+  if (
+    !Number.isSafeInteger(epochStart) ||
+    epochStart < activation ||
+    (epochStart - activation) % period !== 0
+  ) {
+    throw new SourceError('history', 'malformed', 'Requested height is not an aligned epoch');
+  }
+
+  const sourceFailures: Array<{ sourceId: string; message: string }> = [];
+  const tips = await settledFromSources(sources, (source) => source.tip(signal), sourceFailures);
+  if (tips.length < 2)
+    throw new SourceError('quorum', 'network', 'Fewer than two tip sources responded');
+  const commonHeight = Math.min(...tips.map(({ value }) => value.height));
+  const tipQuorum = await hashQuorumAtHeight(sources, commonHeight, signal, sourceFailures);
+  const currentEpoch =
+    commonHeight < activation
+      ? activation
+      : activation + Math.floor((commonHeight - activation) / period) * period;
+  if (epochStart >= currentEpoch)
+    throw new SourceError('history', 'malformed', 'Historical scan requires a completed epoch');
+
+  const requestedHeights = [epochStart + 1, epochStart + 2];
+  const blocks: VerifiedSlotBlock[] = [];
+  for (const height of requestedHeights) {
+    if (signal?.aborted) throw signal.reason;
+    const quorum = await hashQuorumAtHeight(sources, height, signal, sourceFailures);
+    let verified: Uint8Array | undefined;
+    for (const source of quorum.sources) {
+      try {
+        const candidate = await source.rawBlock(quorum.hash, signal);
+        if (!(await rawBlockMatchesHash(candidate, quorum.hash)))
+          throw new SourceError(
+            source.id,
+            'malformed',
+            'Raw block header does not match quorum hash',
+          );
+        verified = candidate;
+        break;
+      } catch (error) {
+        recordFailure(sourceFailures, source.id, error);
+      }
+    }
+    if (!verified)
+      throw new SourceError('quorum', 'malformed', `No agreeing source supplied block ${height}`);
+    blocks.push({
+      height,
+      hash: quorum.hash,
+      rawBlock: verified,
+      agreeingSourceIds: quorum.sources.map(({ id }) => id),
+    });
+  }
+
+  const epochs = Object.fromEntries(
+    SCOPES.map((item) => [
+      item,
+      item === scope
+        ? epochStart
+        : activation + Math.floor((commonHeight - activation) / PERIODS[item]) * PERIODS[item],
+    ]),
+  ) as Record<OnoScope, number>;
+  const headerProof = await fetchHeaderProof(
+    sources,
+    commonHeight,
+    activation,
+    checkpoint,
+    signal,
+    sourceFailures,
+  );
+  return {
+    network,
+    tip: { height: commonHeight, hash: tipQuorum.hash },
+    epochs,
+    requestedHeights,
+    blocks,
+    sourceFailures,
+    headerProof,
+  };
+}
+
 async function fetchHeaderProof(
   sources: readonly BitcoinSource[],
   tipHeight: number,

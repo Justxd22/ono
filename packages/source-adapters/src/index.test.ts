@@ -4,6 +4,7 @@ import {
   SourceError,
   agreeingHash,
   scanCurrentSlots,
+  scanEpochSlots,
   type BitcoinSource,
   type Hex32,
   type Txid,
@@ -98,6 +99,40 @@ describe('scanCurrentSlots', () => {
       new MockSource('three', 980_643, hash('3'.repeat(64)), block),
     ];
     await expect(scanCurrentSlots('mainnet', sources)).rejects.toThrow(/quorum/i);
+  });
+});
+
+describe('scanEpochSlots', () => {
+  it('fetches only the two slots of an aligned completed epoch', async () => {
+    const block = new Uint8Array(81);
+    block[0] = 1;
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('one', 980_649, blockHash, block),
+      new MockSource('two', 980_649, blockHash, block),
+    ];
+    const snapshot = await scanEpochSlots('mainnet', sources, 'hourly', 980_640, undefined, {
+      height: 980_640,
+      header: block.slice(0, 80),
+      epochBoundaryHeight: 979_776,
+      epochBoundaryHeader: block.slice(0, 80),
+    });
+    expect(snapshot.requestedHeights).toEqual([980_641, 980_642]);
+    expect(snapshot.epochs.hourly).toBe(980_640);
+    expect(snapshot.blocks.every((item) => item.agreeingSourceIds.length === 2)).toBe(true);
+  });
+
+  it('rejects current and misaligned epochs', async () => {
+    const block = new Uint8Array(81);
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('one', 980_649, blockHash, block),
+      new MockSource('two', 980_649, blockHash, block),
+    ];
+    await expect(scanEpochSlots('mainnet', sources, 'hourly', 980_641)).rejects.toThrow(/aligned/);
+    await expect(scanEpochSlots('mainnet', sources, 'hourly', 980_646)).rejects.toThrow(
+      /completed/,
+    );
   });
 });
 

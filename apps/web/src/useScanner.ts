@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EsploraBitcoinSource,
   CoreJsonRpcSource,
   OnoGatewaySource,
   scanCurrentSlots,
+  scanEpochSlots,
   type OnoNetwork,
   type OnoScope,
   type ScanSnapshot,
@@ -66,30 +67,57 @@ interface SafetyPolicy {
   entries: SafetyEntry[];
 }
 
-export type ScannerState =
+type ReadyScannerState = {
+  status: 'ready';
+  snapshot: ScanSnapshot;
+  boards: Record<string, BoardEntry[]>;
+  observations: number;
+  contentStores: Array<{ id: string; url: string }>;
+  safetyEntries: SafetyEntry[];
+  verifiedAt: number;
+  chainTransition?: 'reorg';
+};
+
+type ScannerBaseState =
   | {
       status: 'loading';
       phase: string;
-      previous?: Extract<ScannerState, { status: 'ready' }>;
+      previous?: ReadyScannerState;
     }
+  | ReadyScannerState
+  | { status: 'frozen'; error: string; previous?: ReadyScannerState };
+
+export type HistoricalScanState =
+  | { status: 'idle' }
+  | { status: 'loading'; scope: OnoScope; epoch: number }
   | {
       status: 'ready';
+      scope: OnoScope;
+      epoch: number;
       snapshot: ScanSnapshot;
-      boards: Record<string, BoardEntry[]>;
+      board: BoardEntry[];
       observations: number;
-      contentStores: Array<{ id: string; url: string }>;
-      safetyEntries: SafetyEntry[];
       verifiedAt: number;
-      chainTransition?: 'reorg';
     }
-  | { status: 'frozen'; error: string; previous?: Extract<ScannerState, { status: 'ready' }> };
+  | { status: 'error'; scope: OnoScope; epoch: number; error: string };
+
+export type ScannerState = ScannerBaseState & {
+  historical: HistoricalScanState;
+  scanPrevious(scope: OnoScope, epoch: number): Promise<void>;
+};
 
 export function useScanner(): ScannerState {
-  const [state, setState] = useState<ScannerState>({
+  const [state, setState] = useState<ScannerBaseState>({
     status: 'loading',
     phase: 'Loading source configuration',
   });
-  const lastReady = useRef<Extract<ScannerState, { status: 'ready' }> | undefined>(undefined);
+  const [historical, setHistorical] = useState<HistoricalScanState>({ status: 'idle' });
+  const lastReady = useRef<ReadyScannerState | undefined>(undefined);
+  const scanContext = useRef<{
+    network: OnoNetwork;
+    sources: Array<EsploraBitcoinSource | CoreJsonRpcSource | OnoGatewaySource>;
+    checkpoint: HeaderCheckpoint | undefined;
+  }>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -164,6 +192,7 @@ export function useScanner(): ScannerState {
               ),
             }
           : undefined;
+        scanContext.current = { network: config.network, sources, checkpoint };
         const snapshot = await scanCurrentSlots(
           config.network,
           sources,
@@ -184,7 +213,7 @@ export function useScanner(): ScannerState {
               ),
             )
           : false;
-        const ready: Extract<ScannerState, { status: 'ready' }> = {
+        const ready: ReadyScannerState = {
           status: 'ready',
           snapshot,
           ...parsed,
@@ -220,7 +249,48 @@ export function useScanner(): ScannerState {
       worker.terminate();
     };
   }, []);
-  return state;
+
+  const scanPrevious = useCallback(async (scope: OnoScope, epoch: number) => {
+    const context = scanContext.current;
+    if (!context) {
+      setHistorical({ status: 'error', scope, epoch, error: 'Live source quorum is not ready' });
+      return;
+    }
+    setHistorical({ status: 'loading', scope, epoch });
+    const controller = new AbortController();
+    const worker = new Worker(new URL('./scanner.worker.ts', import.meta.url), { type: 'module' });
+    try {
+      const snapshot = await scanEpochSlots(
+        context.network,
+        context.sources,
+        scope,
+        epoch,
+        controller.signal,
+        context.checkpoint,
+      );
+      const parsed = await parseInWorker(worker, context.network, snapshot, controller.signal);
+      setHistorical({
+        status: 'ready',
+        scope,
+        epoch,
+        snapshot,
+        board: parsed.boards[`${scope}:${epoch}`] ?? [],
+        observations: parsed.observations,
+        verifiedAt: Date.now(),
+      });
+    } catch (error) {
+      setHistorical({
+        status: 'error',
+        scope,
+        epoch,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      worker.terminate();
+    }
+  }, []);
+
+  return { ...state, historical, scanPrevious } as ScannerState;
 }
 
 function strictHex(value: string, bytes: number, field: string): Uint8Array {
@@ -262,10 +332,7 @@ function parseInWorker(
   });
 }
 
-export function boardForScope(
-  state: Extract<ScannerState, { status: 'ready' }>,
-  scope: OnoScope,
-): BoardEntry[] {
+export function boardForScope(state: ReadyScannerState, scope: OnoScope): BoardEntry[] {
   return state.boards[`${scope}:${state.snapshot.epochs[scope]}`] ?? [];
 }
 

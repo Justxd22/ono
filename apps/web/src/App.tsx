@@ -13,6 +13,7 @@ const scopeKeys = {
   Weekly: 'weekly',
   Monthly: 'monthly',
 } as const;
+const scopePeriods = { hourly: 6, daily: 144, weekly: 1_008, monthly: 4_320 } as const;
 
 export function App() {
   const [scope, setScope] = useState<Scope>('Weekly');
@@ -21,6 +22,7 @@ export function App() {
   const [selected, setSelected] = useState<BoardEntry>();
   const [identityFilter, setIdentityFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
+  const [viewHistorical, setViewHistorical] = useState(false);
   const scanner = useScanner();
   const live =
     scanner.status === 'ready'
@@ -29,7 +31,11 @@ export function App() {
         ? scanner.previous
         : scanner.previous;
   const scopeKey = scopeKeys[scope];
-  const board = useMemo(() => (live ? boardForScope(live, scopeKey) : []), [live, scopeKey]);
+  const currentBoard = useMemo(() => (live ? boardForScope(live, scopeKey) : []), [live, scopeKey]);
+  const historical = scanner.historical;
+  const historyMatches =
+    historical.status === 'ready' && historical.scope === scopeKey && viewHistorical;
+  const board = viewHistorical ? (historyMatches ? historical.board : []) : currentBoard;
   const filteredBoard = useMemo(() => {
     const query = identityFilter.trim().toLowerCase();
     return query ? board.filter((entry) => hex(entry.onion_key).includes(query)) : board;
@@ -38,7 +44,8 @@ export function App() {
   const rows = visibleBoard.map((entry) =>
     presentEntry(entry, live?.snapshot.tip.height ?? 0, live?.safetyEntries ?? []),
   );
-  const epoch = live?.snapshot.epochs[scopeKey];
+  const epoch = historyMatches ? historical.epoch : live?.snapshot.epochs[scopeKey];
+  const evidenceSnapshot = historyMatches ? historical.snapshot : live?.snapshot;
 
   useEffect(() => {
     void loadPreference('creative-mode').then((value) => {
@@ -150,6 +157,7 @@ export function App() {
                   onClick={() => {
                     setScope(item);
                     setShowAll(false);
+                    setViewHistorical(false);
                   }}
                 >
                   {item}
@@ -169,7 +177,9 @@ export function App() {
 
             <Panel className="scan-rail">
               <div>
-                <span className="label">CURRENT EPOCH</span>
+                <span className="label">
+                  {historyMatches ? 'HISTORICAL EPOCH' : 'CURRENT EPOCH'}
+                </span>
                 <strong>{epoch === undefined ? '—' : `#${epoch.toLocaleString()}`}</strong>
               </div>
               <div className="scan-track">
@@ -201,8 +211,37 @@ export function App() {
                 <p className="eyebrow">LIVE BOARD / {scope.toUpperCase()}</p>
                 <h2>Observed burns</h2>
               </div>
-              <p>Sorted by exact sats burned in this epoch</p>
+              <div className="history-actions">
+                <p>Sorted by exact sats burned in this epoch</p>
+                {viewHistorical ? (
+                  <Button onClick={() => setViewHistorical(false)}>RETURN TO CURRENT EPOCH</Button>
+                ) : (
+                  <Button
+                    disabled={!live || scanner.historical.status === 'loading'}
+                    onClick={() => {
+                      if (!live) return;
+                      const previous = live.snapshot.epochs[scopeKey] - scopePeriods[scopeKey];
+                      setViewHistorical(true);
+                      void scanner.scanPrevious(scopeKey, previous);
+                    }}
+                  >
+                    {scanner.historical.status === 'loading'
+                      ? 'VERIFYING PREVIOUS EPOCH…'
+                      : 'LOAD PREVIOUS EPOCH'}
+                  </Button>
+                )}
+              </div>
             </section>
+            {viewHistorical && scanner.historical.status === 'loading' && (
+              <div className="warning">
+                Fetching and locally verifying the previous epoch slots.
+              </div>
+            )}
+            {viewHistorical && scanner.historical.status === 'error' && (
+              <div className="warning">
+                <strong>HISTORICAL SCAN FAILED.</strong> {scanner.historical.error}
+              </div>
+            )}
             <div className="board-tools">
               <label>
                 <span className="label">FILTER ONION IDENTITY KEY</span>
@@ -270,7 +309,8 @@ export function App() {
               )}
               {scanner.status !== 'loading' && rows.length === 0 && (
                 <div className="board-state">
-                  No valid ONO records were found in the current {scope.toLowerCase()} slots.
+                  No valid ONO records were found in the {viewHistorical ? 'historical' : 'current'}{' '}
+                  {scope.toLowerCase()} slots.
                 </div>
               )}
               {!showAll && filteredBoard.length > 50 && (
@@ -287,7 +327,7 @@ export function App() {
       {selected && live && (
         <ProofDialog
           entry={selected}
-          tip={live.snapshot.tip.height}
+          tip={evidenceSnapshot?.tip.height ?? live.snapshot.tip.height}
           stores={live.contentStores}
           allowCreative={
             !privacy &&
@@ -297,8 +337,9 @@ export function App() {
           }
           safety={safetyForEntry(selected, live.safetyEntries)}
           agreeingSources={
-            live.snapshot.blocks.find((block) => block.height === selected.latest_position.height)
-              ?.agreeingSourceIds ?? []
+            evidenceSnapshot?.blocks.find(
+              (block) => block.height === selected.latest_position.height,
+            )?.agreeingSourceIds ?? []
           }
           onClose={() => setSelected(undefined)}
         />

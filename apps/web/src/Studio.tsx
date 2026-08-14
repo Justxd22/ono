@@ -25,6 +25,7 @@ import {
   type BridgeSession,
 } from './bridgeClient';
 import { clearAdvertiserDraft, loadAdvertiserDraft, saveAdvertiserDraft } from './db';
+import { sanitizeCreativeImage } from './SafeCreativeImage';
 
 type Scope = 'hourly' | 'daily' | 'weekly' | 'monthly';
 type Epochs = Record<Scope, number>;
@@ -227,15 +228,17 @@ export function Studio({
       await wasmReady;
       const data = new FormData(event.currentTarget);
       const onionKey = decodeOnion(required(data, 'onion'));
+      const icon = await sanitizedUpload(data, 'icon', 32 * 1_024);
+      const banner = await sanitizedUpload(data, 'banner', 192 * 1_024);
       const manifest = encodeManifest({
-        title: required(data, 'title'),
-        summary: required(data, 'summary'),
-        description: String(data.get('description') ?? ''),
+        title: required(data, 'title').normalize('NFC'),
+        summary: required(data, 'summary').normalize('NFC'),
+        description: String(data.get('description') ?? '').normalize('NFC'),
         category: Number(required(data, 'category')),
         tags: splitList(String(data.get('tags') ?? '')),
         languages: splitList(required(data, 'languages')),
-        icon: null,
-        banner: null,
+        icon,
+        banner,
       }) as { bytes: number[]; hash: number[] };
       if (!secret.current) {
         secret.current = crypto.getRandomValues(new Uint8Array(32));
@@ -645,6 +648,14 @@ export function Studio({
             <label>
               DESCRIPTION
               <textarea name="description" maxLength={2000} />
+            </label>
+            <label>
+              ICON · PNG/WEBP · 32 KIB MAX
+              <input name="icon" type="file" accept="image/png,image/webp" />
+            </label>
+            <label>
+              BANNER · PNG/WEBP · 192 KIB MAX
+              <input name="banner" type="file" accept="image/png,image/webp" />
             </label>
             <label>
               CATEGORY
@@ -1131,6 +1142,20 @@ function shortKey(value: Uint8Array): string {
 }
 function bytesHex(value: Uint8Array): string {
   return [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function sanitizedUpload(
+  data: FormData,
+  name: string,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const value = data.get(name);
+  if (!(value instanceof File) || value.size === 0) return null;
+  const sanitized = await sanitizeCreativeImage(
+    new Uint8Array(await value.arrayBuffer()),
+    maxBytes,
+  );
+  return new Uint8Array(sanitized.bytes);
 }
 function isScope(value: string | undefined): value is Scope {
   return value !== undefined && ['hourly', 'daily', 'weekly', 'monthly'].includes(value);

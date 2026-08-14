@@ -79,4 +79,7 @@ test('packaged WASM matches the shared native protocol vectors', async ({ page }
   await expect(
     dialog.getByText(/4 timing vectors and 1 signed block\/ranking vector/),
   ).toBeVisible();
+  const sanitized = dialog.getByRole('img', { name: 'Creative isolation test pixel' });
+  await expect(sanitized).toBeVisible();
+  await expect(sanitized).toHaveAttribute('src', /^blob:/);
 });

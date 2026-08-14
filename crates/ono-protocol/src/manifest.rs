@@ -198,6 +198,12 @@ fn validate_image(
     if !png && !webp {
         return Err(ProtocolError::Malformed("manifest image format"));
     }
+    if bytes
+        .windows(4)
+        .any(|chunk| chunk == b"acTL" || chunk == b"ANIM" || chunk == b"ANMF")
+    {
+        return Err(ProtocolError::Unsupported("animated manifest image"));
+    }
     Ok(())
 }
 
@@ -306,6 +312,9 @@ mod tests {
         assert!(manifest.encode_canonical().is_err());
         manifest = fixture();
         manifest.icon = Some(b"<svg/>".to_vec());
+        assert!(manifest.encode_canonical().is_err());
+        manifest = fixture();
+        manifest.icon = Some([b"\x89PNG\r\n\x1a\n".as_slice(), b"acTL"].concat());
         assert!(manifest.encode_canonical().is_err());
     }
 

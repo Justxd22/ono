@@ -20,7 +20,7 @@ operational evidence.
 | P2.1   | Complete | —                                                                       |
 | P2.2   | Complete | —                                                                       |
 | P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                        |
-| P2.4   | Partial  | Isolated raster-media rendering; v1 text creative is complete           |
+| P2.4   | Complete | —                                                                       |
 | P3.1   | Complete | —                                                                       |
 | P3.2   | Partial  | Bitcoin Core regtest replacement scenarios                              |
 | P3.3   | Partial  | Animated UR PSBT transport; Base64/file and direct wallets are complete |
@@ -81,7 +81,7 @@ offline/frozen state, reorg rollback, and previous-epoch on-demand scan.
 Implement tokens, fonts, logo, routes, board/detail/proof views, source/privacy controls,
 top three, filters, responsive cards, accessibility, i18n shell, and state stories.
 
-### P2.4 Creative and delegation — partial
+### P2.4 Creative and delegation — complete
 
 Implement explicit privacy consent, hash fetch/validation, media isolation, identicons,
 on-demand bridge/Tor delegation verification, 24-hour observations, and safety warnings.

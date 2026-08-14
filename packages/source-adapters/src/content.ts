@@ -5,8 +5,8 @@ export interface ManifestValue {
   category: number;
   tags: string[];
   languages: string[];
-  icon: number[] | null;
-  banner: number[] | null;
+  icon: number[] | Uint8Array | null;
+  banner: number[] | Uint8Array | null;
 }
 
 export type ManifestVerifier = (expectedHash: Uint8Array, bytes: Uint8Array) => ManifestValue;

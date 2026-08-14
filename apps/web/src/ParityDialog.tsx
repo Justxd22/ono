@@ -3,6 +3,7 @@ import { Button } from '@ono/ui';
 import init, { currentSlots, parseBlock, rankObservations } from './ono-wasm/ono_wasm';
 import vectors from './parity-v1.json';
 import blockVector from './block-parity-v1.json';
+import { SafeCreativeImage } from './SafeCreativeImage';
 
 interface SlotResult {
   epoch_start?: number;
@@ -112,6 +113,10 @@ export function ParityDialog({ onClose }: { onClose: () => void }) {
           <strong>{state.toUpperCase()}</strong>
           <small>{detail}</small>
         </div>
+        <div className="media-self-test">
+          <SafeCreativeImage bytes={testPixel()} kind="icon" alt="Creative isolation test pixel" />
+          <small>Browser decode → bounded canvas → metadata-free blob URL</small>
+        </div>
         <p>
           This self-test performs no network requests beyond loading the same-origin WASM asset. It
           compares protocol timing output against vectors also executed by native Rust tests.
@@ -131,4 +136,11 @@ function hexBytes(value: string): Uint8Array {
 
 function hex(value: ArrayLike<number>): string {
   return Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function testPixel(): Uint8Array {
+  const binary = atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  );
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }

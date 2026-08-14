@@ -716,6 +716,12 @@ footer {
 .parity-dialog {
   max-width: 620px;
 }
+.media-self-test {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
 .evidence-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -757,10 +763,48 @@ footer {
 .manifest-preview h3 {
   font-size: 32px;
 }
+.manifest-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.creative-media {
+  display: block;
+  object-fit: cover;
+  background: var(--canvas);
+}
+.creative-media.icon,
+.creative-media-placeholder.icon {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+}
+.creative-media.banner,
+.creative-media-placeholder.banner {
+  width: 100%;
+  max-height: 260px;
+  aspect-ratio: 3 / 1;
+  margin-bottom: 14px;
+}
+.creative-media-placeholder {
+  display: block;
+  background: linear-gradient(90deg, var(--surface), var(--raised), var(--surface));
+}
+.creative-media-error {
+  display: block;
+  color: var(--crimson);
+  margin: 8px 0;
+}
 .manifest-preview p {
   color: var(--muted);
   line-height: 1.55;
   white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  isolation: isolate;
+}
+.manifest-preview h3 {
+  unicode-bidi: plaintext;
+  isolation: isolate;
 }
 .tag {
   display: inline-block;

@@ -8,6 +8,7 @@ import {
 import init, { encodeOnion, verifyDelegation, verifyManifest } from './ono-wasm/ono_wasm';
 import { bridgeRpc, loadBridgeSession, type BridgeSession } from './bridgeClient';
 import { loadDelegation, loadManifest, saveDelegation, saveManifest } from './db';
+import { SafeCreativeImage } from './SafeCreativeImage';
 import type { BoardEntry } from './useScanner';
 import type { SafetyEntry } from './useScanner';
 
@@ -330,9 +331,19 @@ export function ProofDialog({
         {manifest && (
           <article className="manifest-preview">
             <p className="eyebrow">HASH-VERIFIED CREATIVE</p>
-            <h3>{manifest.title}</h3>
+            {manifest.banner && <SafeCreativeImage bytes={manifest.banner} kind="banner" alt="" />}
+            <div className="manifest-title">
+              {manifest.icon && <SafeCreativeImage bytes={manifest.icon} kind="icon" alt="" />}
+              <h3>{manifest.title}</h3>
+            </div>
             <p>{manifest.summary}</p>
             <p>{manifest.description}</p>
+            {hasBidiControls(manifest) && (
+              <div className="warning">
+                Creative text contains Unicode direction controls. Text is isolated as plaintext;
+                compare the onion identity and proof bytes independently.
+              </div>
+            )}
             <div>
               {manifest.tags.map((tag) => (
                 <span className="tag" key={tag}>
@@ -412,4 +423,9 @@ function formatAge(timestamp: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+function hasBidiControls(manifest: ManifestValue): boolean {
+  const text = [manifest.title, manifest.summary, manifest.description, ...manifest.tags].join('');
+  return /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(text);
 }

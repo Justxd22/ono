@@ -33,6 +33,13 @@ test('shell is keyboard reachable and advertiser Studio opens', async ({ page })
   await page.getByRole('button', { name: 'ADVERTISE' }).click();
   await expect(page.getByRole('heading', { name: 'Publish a signal.' })).toBeVisible();
   await expect(page.getByText('SIGNET', { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByText(/Burn construction is locked until Bitcoin source quorum/),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'BUILD THREE PSBTs →' })).toBeDisabled();
+  await expect(
+    page.getByPlaceholder('Required only for bridge or browser-wallet signing'),
+  ).not.toHaveAttribute('required');
   const accessibility = await new AxeBuilder({ page }).analyze();
   expect(accessibility.violations).toEqual([]);
 });

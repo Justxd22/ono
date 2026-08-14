@@ -97,6 +97,7 @@ export function Studio({
   const secret = useRef<Uint8Array | undefined>(undefined);
   const [burn, setBurn] = useState('');
   const [scope, setScope] = useState<Scope>('hourly');
+  const [reviewRevision, setReviewRevision] = useState(0);
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -203,6 +204,20 @@ export function Studio({
     );
   }, [contentStores]);
 
+  const selectedEpoch = epochs?.[scope];
+  const review = transactionReview(
+    form.current,
+    selectedFunding,
+    burn,
+    selectedEpoch,
+    reviewRevision,
+  );
+  useEffect(() => {
+    if (!bundle || selectedEpoch === bundle.epoch) return;
+    invalidateDerivedBundle();
+    setError('The verified epoch changed. Review the new eligible heights and rebuild the bundle.');
+  }, [selectedEpoch]);
+
   function queueDraftSave(currentForm: HTMLFormElement) {
     clearTimeout(draftTimer.current);
     const data = new FormData(currentForm);
@@ -228,6 +243,8 @@ export function Studio({
     setBusy(true);
     setError('');
     try {
+      if (selectedEpoch === undefined)
+        throw new Error('Wait for verified chain quorum before constructing a burn bundle');
       wasmReady ??= init();
       await wasmReady;
       const data = new FormData(event.currentTarget);
@@ -249,7 +266,7 @@ export function Studio({
         setKeyStatus(`Session key ready · ${shortKey(adPublicKey(secret.current))}`);
       }
       const nonce = crypto.getRandomValues(new Uint8Array(16));
-      const epoch = epochs?.[scope] ?? 324_000;
+      const epoch = selectedEpoch;
       const record = signRecord(
         1,
         scopeBytes[scope],
@@ -643,6 +660,7 @@ export function Studio({
         className="studio-grid"
         onSubmit={construct}
         onInput={(event) => {
+          setReviewRevision((current) => current + 1);
           if (
             event.target instanceof HTMLInputElement &&
             ['burn', 'replacementFee', 'cancelFee', 'signingAddress'].includes(event.target.name)
@@ -656,6 +674,12 @@ export function Studio({
             bundle
           )
             invalidateDerivedBundle();
+          if (
+            (event.target instanceof HTMLInputElement ||
+              event.target instanceof HTMLSelectElement) &&
+            reviewedFieldNames.includes(event.target.name)
+          )
+            setAcknowledged(false);
           queueDraftSave(event.currentTarget);
         }}
       >
@@ -757,8 +781,7 @@ export function Studio({
               FUNDING SIGNING ADDRESS
               <input
                 name="signingAddress"
-                required
-                placeholder="Signet address controlling the input"
+                placeholder="Required only for bridge or browser-wallet signing"
               />
             </label>
             <label>
@@ -885,6 +908,12 @@ export function Studio({
             The cancel is mitigation, not a guarantee. A miner may confirm the burn after broadcast.
             Taproot inputs may carry non-Bitcoin assets; use a dedicated payment UTXO.
           </div>
+          {selectedEpoch === undefined && (
+            <div className="warning" role="status">
+              Burn construction is locked until Bitcoin source quorum supplies verified eligible
+              heights. You can prepare and autosave the public draft meanwhile.
+            </div>
+          )}
           <fieldset className="key-custody">
             <legend>AD-SIGNING KEY BACKUP</legend>
             <p>{keyStatus}</p>
@@ -919,17 +948,23 @@ export function Studio({
             <input
               type="checkbox"
               checked={acknowledged}
+              disabled={!review.complete}
               onChange={(event) => setAcknowledged(event.target.checked)}
             />{' '}
-            I authorize exactly {Number(burn || 0).toLocaleString()} sats of irreversible burn and
-            reviewed all three fees and refund script.
+            I authorize exactly {review.burn.toLocaleString()} sats of irreversible burn plus at
+            most {review.maximumFee.toLocaleString()} sats in miner fees (
+            {review.maximumLoss.toLocaleString()} sats maximum loss). I selected the {scope} scope
+            and eligible confirmation heights {review.slots ?? 'pending verified quorum'}. The
+            cancel returns {review.cancelRefund?.toLocaleString() ?? 'an unverified amount'} sats to
+            script {review.refundScript || 'not entered'}. Placement, safety, content availability,
+            and ownership verification are not guaranteed.
           </label>
           {error && (
             <div className="warning" role="alert">
               {error}
             </div>
           )}
-          <Button disabled={busy || !acknowledged || Number(burn) < 1000}>
+          <Button disabled={busy || !acknowledged || !review.complete}>
             {busy ? 'CONSTRUCTING LOCALLY…' : 'BUILD THREE PSBTs →'}
           </Button>
           {bundle && (
@@ -1145,11 +1180,17 @@ export function Studio({
         </Panel>
         <aside className="cost-tray">
           <span className="label">PLANNED BURN</span>
-          <strong>{Number(burn || 0).toLocaleString()}</strong>
+          <strong>{review.burn.toLocaleString()}</strong>
           <small>SATS · EXACT</small>
           <hr />
+          <span className="label">MAXIMUM LOSS</span>
+          <b>{review.maximumLoss.toLocaleString()} SATS</b>
           <span className="label">EPOCH</span>
-          <b>#{(epochs?.[scope] ?? 324_000).toLocaleString()}</b>
+          <b>
+            {selectedEpoch === undefined
+              ? 'WAITING FOR QUORUM'
+              : `#${selectedEpoch.toLocaleString()}`}
+          </b>
           <span className="label">NETWORK</span>
           <b>SIGNET</b>
           <span className="label">KEY CUSTODY</span>
@@ -1273,6 +1314,98 @@ const draftFieldNames = [
   'replacementFee',
   'cancelFee',
 ];
+const reviewedFieldNames = [
+  'scope',
+  'burn',
+  'txid',
+  'vout',
+  'inputSats',
+  'inputScript',
+  'changeScript',
+  'refundScript',
+  'primaryFee',
+  'replacementFee',
+  'cancelFee',
+];
+
+function transactionReview(
+  currentForm: HTMLFormElement | null,
+  selectedFunding: FundingValue[],
+  burnText: string,
+  epoch: number | undefined,
+  _revision: number,
+) {
+  const data = currentForm ? new FormData(currentForm) : undefined;
+  const burn = unsignedBigInt(burnText) ?? 0n;
+  const primaryFee = unsignedBigInt(String(data?.get('primaryFee') ?? '')) ?? 0n;
+  const replacementFee = unsignedBigInt(String(data?.get('replacementFee') ?? '')) ?? 0n;
+  const cancelFee = unsignedBigInt(String(data?.get('cancelFee') ?? '')) ?? 0n;
+  const inputSats =
+    selectedFunding.length > 0
+      ? selectedFunding.reduce((sum, input) => sum + input.value_sats, 0n)
+      : unsignedBigInt(String(data?.get('inputSats') ?? ''));
+  const refundScript = String(data?.get('refundScript') ?? '')
+    .trim()
+    .toLowerCase();
+  return calculateTransactionReview({
+    burn,
+    primaryFee,
+    replacementFee,
+    cancelFee,
+    inputSats,
+    refundScript,
+    epoch,
+  });
+}
+
+export function calculateTransactionReview({
+  burn,
+  primaryFee,
+  replacementFee,
+  cancelFee,
+  inputSats,
+  refundScript,
+  epoch,
+}: {
+  burn: bigint;
+  primaryFee: bigint;
+  replacementFee: bigint;
+  cancelFee: bigint;
+  inputSats: bigint | undefined;
+  refundScript: string;
+  epoch: number | undefined;
+}) {
+  const feesOrdered = primaryFee > 0n && primaryFee < replacementFee && replacementFee < cancelFee;
+  const maximumFee = [primaryFee, replacementFee, cancelFee].reduce(
+    (maximum, fee) => (fee > maximum ? fee : maximum),
+    0n,
+  );
+  const cancelRefund =
+    inputSats !== undefined && inputSats >= cancelFee ? inputSats - cancelFee : undefined;
+  return {
+    burn,
+    maximumFee,
+    maximumLoss: burn + maximumFee,
+    cancelRefund,
+    refundScript,
+    slots:
+      epoch === undefined
+        ? undefined
+        : `${(epoch + 1).toLocaleString()} and ${(epoch + 2).toLocaleString()}`,
+    complete:
+      epoch !== undefined &&
+      burn >= 1_000n &&
+      feesOrdered &&
+      cancelRefund !== undefined &&
+      cancelRefund > 0n &&
+      /^[0-9a-f]+$/.test(refundScript) &&
+      refundScript.length % 2 === 0,
+  };
+}
+
+function unsignedBigInt(value: string): bigint | undefined {
+  return /^\d+$/.test(value) ? BigInt(value) : undefined;
+}
 function downloadPsbt(name: string, bytes: number[]) {
   downloadBytes(name, new Uint8Array(bytes), 'application/octet-stream');
 }

@@ -138,7 +138,10 @@ export function App() {
 
       <main id="main" tabIndex={-1}>
         {studio ? (
-          <Studio epochs={live?.snapshot.epochs} contentStores={live?.contentStores ?? []} />
+          <Studio
+            epochs={scanner.status === 'ready' ? scanner.snapshot.epochs : undefined}
+            contentStores={live?.contentStores ?? []}
+          />
         ) : (
           <>
             <section className="hero">

@@ -104,6 +104,11 @@ asserts keyboard entry to main content, the advertiser route, PWA registration a
 reduced-motion behavior, and absence of cookies while Bitcoin transports are deterministically
 stubbed. Run it with `pnpm test:e2e` after installing both Playwright browsers.
 
+The opt-in `ONO_LIVE_E2E=1 pnpm exec playwright test tests/e2e/live.spec.ts --project chromium`
+smoke uses the shipped runtime configuration and confirms two public Signet sources establish
+quorum without an advertisement index. It is intentionally excluded from deterministic CI and
+must never be used as a substitute for local cryptographic verification tests.
+
 The checked-in Storybook catalog covers scanning, verified-empty, frozen, reorganization, shared
 button/status/warning states, empty advertiser Studio in both writing directions, sanitized and
 rejected creative media, and animated PSBT QR transport. `pnpm storybook` opens the local catalog;

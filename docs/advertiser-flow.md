@@ -76,7 +76,7 @@ and an already-confirmed primary cannot be undone.
 ## 8. External signing and validation
 
 Export PSBT v0 through a compatible direct-wallet adapter, Base64, file, or animated
-Blockchain Commons `ur:psbt` QR. Each export is labeled Primary, Replacement, or Cancel.
+Blockchain Commons `ur:crypto-psbt` QR. Each export is labeled Primary, Replacement, or Cancel.
 After import, finalize and re-parse the resulting transaction. Reject it unless inputs,
 outputs, ONO bytes/value, locktime, sequences, fee bounds, change/refund scripts, and
 conflict relationship match the approved bundle. Never trust a wallet success response
@@ -87,6 +87,12 @@ The browser adapters support current Xverse WBIP `signPsbt`, Leather `signPsbt`,
 accepted only as bounded PSBT bytes; a raw transaction substituted where a PSBT is expected is
 rejected. Rust/WASM extracts only finalized PSBTs and then applies the same full semantic match as
 the portable file flow.
+
+Animated exports use 200-byte fountain fragments at 5 FPS and cap PSBT payloads at 100,000
+bytes. Frame order and duplicates are tolerated. The import path accepts bounded decoded frame
+text from an offline scanner instead of requesting camera access; a completed signed PSBT is
+extracted and passed through the same Rust/WASM match against the reviewed role. Raw transaction
+and finalized PSBT files remain supported up to the broader 400,000-byte file boundary.
 
 ## 9. Publish creative
 

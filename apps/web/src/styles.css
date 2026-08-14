@@ -716,6 +716,47 @@ footer {
 .parity-dialog {
   max-width: 620px;
 }
+.ur-dialog {
+  max-width: 680px;
+}
+.ur-dialog h2 {
+  font-size: clamp(28px, 5vw, 46px);
+}
+.ur-export,
+.ur-import {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+.ur-export canvas {
+  width: min(360px, 100%);
+  height: auto;
+  justify-self: center;
+  background: #fff;
+  image-rendering: pixelated;
+}
+.ur-export p,
+.ur-import p,
+.ur-dialog small {
+  font:
+    11px/1.6 'IBM Plex Mono',
+    monospace;
+}
+.ur-export details code {
+  display: block;
+  max-height: 100px;
+  overflow: auto;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font:
+    9px/1.4 'IBM Plex Mono',
+    monospace;
+}
+.ur-import textarea,
+.ur-import progress {
+  width: 100%;
+}
 .media-self-test {
   display: flex;
   align-items: center;

@@ -103,6 +103,11 @@ bounded PSBT bytes. Rust extracts a transaction only when the PSBT contains fina
 scripts/witnesses, then matches every transaction field against the exact reviewed PSBT. The
 portable file path remains available when an extension cannot finalize the input type.
 
+Portable QR transport uses multipart Blockchain Commons `ur:crypto-psbt` with a CBOR byte-string
+payload and fountain coding. The browser bounds encoded PSBTs to 100,000 bytes, individual frame
+text to 4,096 characters, and each decoder session to 4,096 submitted frames. Decoded signed PSBTs
+enter the same native extraction and reviewed-transaction validation boundary as wallet results.
+
 ## Delegation document
 
 Canonical CBOR top-level map:

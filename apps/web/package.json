@@ -12,20 +12,25 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@ngraveio/bc-ur": "1.1.13",
+    "@noble/hashes": "2.3.0",
     "@ono/source-adapters": "workspace:*",
     "@ono/ui": "workspace:*",
     "@ono/wallets": "workspace:*",
-    "@noble/hashes": "2.3.0",
+    "buffer": "6.0.3",
     "dexie": "4.4.4",
+    "qrcode": "1.5.4",
     "react": "19.1.1",
     "react-dom": "19.1.1"
   },
   "devDependencies": {
+    "@types/qrcode": "1.5.6",
     "@types/react": "19.1.16",
     "@types/react-dom": "19.1.9",
     "@vitejs/plugin-react": "5.0.2",
     "typescript": "5.9.2",
     "vite": "7.1.5",
+    "vite-plugin-node-polyfills": "0.28.0",
     "vitest": "3.2.4"
   }
 }

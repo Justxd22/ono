@@ -55,7 +55,11 @@ are selected explicitly; duplicate cryptographic implementations require justifi
 Portable PSBT v0 is the baseline. Browser adapters are capability-detected for Xverse,
 Leather, and UniSat and isolated behind `packages/wallets`. No provider is assumed to
 support all input types or multi-transaction flows. Base64, file, and animated Blockchain
-Commons `ur:psbt` QR keep hardware/air-gapped workflows available.
+Commons `ur:crypto-psbt` QR keep hardware/air-gapped workflows available. The browser uses
+`@ngraveio/bc-ur` for the interoperable fountain codec, a minimal strict CBOR byte-string
+boundary for the PSBT registry payload, and `qrcode` for local canvas rendering. Required Node
+compatibility shims are explicitly scoped to the codec; no QR payload or signing data leaves the
+browser.
 
 ## Infrastructure and releases
 

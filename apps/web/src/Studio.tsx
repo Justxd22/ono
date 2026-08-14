@@ -26,6 +26,7 @@ import {
 } from './bridgeClient';
 import { clearAdvertiserDraft, loadAdvertiserDraft, saveAdvertiserDraft } from './db';
 import { sanitizeCreativeImage } from './SafeCreativeImage';
+import { UrPsbtDialog } from './UrPsbtDialog';
 
 type Scope = 'hourly' | 'daily' | 'weekly' | 'monthly';
 type Epochs = Record<Scope, number>;
@@ -120,6 +121,9 @@ export function Studio({
   const [uploadStatus, setUploadStatus] = useState(
     'Not uploaded. A confirmed ad transaction is required.',
   );
+  const [urDialog, setUrDialog] = useState<
+    { role: BundleRole; mode: 'export' | 'import' } | undefined
+  >();
 
   useEffect(() => {
     const session = loadBridgeSession();
@@ -355,20 +359,30 @@ export function Studio({
       wasmReady ??= init();
       await wasmReady;
       const supplied = new Uint8Array(await file.arrayBuffer());
-      const rawTransaction = decodeTransactionFile(supplied);
-      const reviewedPsbt = new Uint8Array(
-        role === 'primary'
-          ? bundle.primary_psbt
-          : role === 'replacement'
-            ? bundle.replacement_psbt
-            : bundle.cancel_psbt,
-      );
-      const txid = validateFinalizedTransaction(reviewedPsbt, rawTransaction);
-      setFinalized((current) => ({ ...current, [role]: { txid, rawTransaction } }));
-      downloadBytes(`ono-${role}-${txid}.tx`, rawTransaction, 'application/octet-stream');
+      await acceptFinalizedBytes(role, decodeTransactionFile(supplied));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
+  }
+
+  async function acceptFinalizedBytes(role: BundleRole, supplied: Uint8Array) {
+    if (!bundle) throw new Error('Build and review the PSBT bundle first');
+    wasmReady ??= init();
+    await wasmReady;
+    const reviewedPsbt = new Uint8Array(
+      role === 'primary'
+        ? bundle.primary_psbt
+        : role === 'replacement'
+          ? bundle.replacement_psbt
+          : bundle.cancel_psbt,
+    );
+    const isPsbt =
+      supplied.length >= 5 &&
+      supplied.slice(0, 5).every((byte, index) => byte === [0x70, 0x73, 0x62, 0x74, 0xff][index]);
+    const rawTransaction = isPsbt ? extractFinalizedPsbt(reviewedPsbt, supplied) : supplied;
+    const txid = validateFinalizedTransaction(reviewedPsbt, rawTransaction);
+    setFinalized((current) => ({ ...current, [role]: { txid, rawTransaction } }));
+    downloadBytes(`ono-${role}-${txid}.tx`, rawTransaction, 'application/octet-stream');
   }
 
   async function signWithWallet(role: BundleRole) {
@@ -936,10 +950,17 @@ export function Studio({
               >
                 PRIMARY · {bundle.primary_fee.toLocaleString()} SAT FEE
               </Button>
+              <Button
+                type="button"
+                onClick={() => setUrDialog({ role: 'primary', mode: 'export' })}
+              >
+                PRIMARY · ANIMATED UR QR
+              </Button>
               <FinalizedImport
                 role="primary"
                 txid={finalized.primary?.txid}
                 onImport={importFinalized}
+                onUrImport={() => setUrDialog({ role: 'primary', mode: 'import' })}
               />
               <Button
                 type="button"
@@ -947,10 +968,17 @@ export function Studio({
               >
                 RBF REPLACEMENT · {bundle.replacement_fee.toLocaleString()} SAT FEE
               </Button>
+              <Button
+                type="button"
+                onClick={() => setUrDialog({ role: 'replacement', mode: 'export' })}
+              >
+                RBF REPLACEMENT · ANIMATED UR QR
+              </Button>
               <FinalizedImport
                 role="replacement"
                 txid={finalized.replacement?.txid}
                 onImport={importFinalized}
+                onUrImport={() => setUrDialog({ role: 'replacement', mode: 'import' })}
               />
               <Button
                 type="button"
@@ -958,10 +986,14 @@ export function Studio({
               >
                 POST-WINDOW CANCEL · {bundle.cancel_fee.toLocaleString()} SAT FEE
               </Button>
+              <Button type="button" onClick={() => setUrDialog({ role: 'cancel', mode: 'export' })}>
+                POST-WINDOW CANCEL · ANIMATED UR QR
+              </Button>
               <FinalizedImport
                 role="cancel"
                 txid={finalized.cancel?.txid}
                 onImport={importFinalized}
+                onUrImport={() => setUrDialog({ role: 'cancel', mode: 'import' })}
               />
               <div className="warning">
                 Imported transactions are accepted only when Rust verifies that every input, output,
@@ -1089,6 +1121,26 @@ export function Studio({
           <b>SESSION MEMORY ONLY</b>
         </aside>
       </form>
+      {bundle && urDialog && (
+        <UrPsbtDialog
+          role={urDialog.role}
+          mode={
+            urDialog.mode === 'export'
+              ? {
+                  kind: 'export',
+                  psbt: new Uint8Array(
+                    urDialog.role === 'primary'
+                      ? bundle.primary_psbt
+                      : urDialog.role === 'replacement'
+                        ? bundle.replacement_psbt
+                        : bundle.cancel_psbt,
+                  ),
+                }
+              : { kind: 'import', onDecoded: (psbt) => acceptFinalizedBytes(urDialog.role, psbt) }
+          }
+          onClose={() => setUrDialog(undefined)}
+        />
+      )}
     </section>
   );
 }
@@ -1097,19 +1149,24 @@ function FinalizedImport({
   role,
   txid,
   onImport,
+  onUrImport,
 }: {
   role: BundleRole;
   txid?: string | undefined;
   onImport: (role: BundleRole, file: File | undefined) => Promise<void>;
+  onUrImport: () => void;
 }) {
   return (
     <label>
       IMPORT FINALIZED {role.toUpperCase()} TRANSACTION
       <input
         type="file"
-        accept=".tx,.hex,application/octet-stream,text/plain"
+        accept=".psbt,.tx,.hex,application/octet-stream,text/plain"
         onChange={(event) => void onImport(role, event.currentTarget.files?.[0])}
       />
+      <Button type="button" onClick={onUrImport}>
+        IMPORT SIGNED PSBT FROM UR FRAMES
+      </Button>
       {txid && <small>VERIFIED TXID {txid}</small>}
     </label>
   );

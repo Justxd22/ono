@@ -2,7 +2,8 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use clap::Args;
+use bitcoin::{Address, Amount, Denomination};
+use clap::{Args, ValueEnum};
 use ono_protocol::{DelegationV1, ManifestV1, decode_onion_v3, validate_finalized_transaction};
 use rand::RngCore;
 use reqwest::Client;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -19,6 +21,9 @@ use tower_http::trace::TraceLayer;
 
 #[derive(Debug, Args)]
 pub struct BridgeArgs {
+    /// Bitcoin network used to reject wrong-network funding addresses.
+    #[arg(long, value_enum, default_value_t = BridgeNetwork::Signet)]
+    network: BridgeNetwork,
     /// Exact browser origin allowed to pair and call RPC.
     #[arg(long, default_value = "http://127.0.0.1:5173")]
     allow_origin: String,
@@ -36,8 +41,25 @@ pub struct BridgeArgs {
     tor_proxy: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum BridgeNetwork {
+    Mainnet,
+    Signet,
+    Regtest,
+}
+impl BridgeNetwork {
+    const fn bitcoin(self) -> bitcoin::Network {
+        match self {
+            Self::Mainnet => bitcoin::Network::Bitcoin,
+            Self::Signet => bitcoin::Network::Signet,
+            Self::Regtest => bitcoin::Network::Regtest,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct BridgeState {
+    network: BridgeNetwork,
     allowed_origin: String,
     pairing_hash: [u8; 32],
     auth: Arc<Mutex<Option<Auth>>>,
@@ -114,6 +136,7 @@ pub async fn run(args: BridgeArgs) -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
     let state = BridgeState {
+        network: args.network,
         allowed_origin: args.allow_origin.clone(),
         pairing_hash: hash(pairing_code.as_bytes()),
         auth: Arc::new(Mutex::new(None)),
@@ -191,6 +214,8 @@ async fn rpc(
     authorize(&state, &headers)?;
     let result = match request.method.as_str() {
         "status" => serde_json::json!({ "paired": true, "scheduler": state.rpc_url.is_some() }),
+        "bitcoin.tip" => bitcoin_tip(&state).await?,
+        "bitcoin.utxos" => bitcoin_utxos(&state, request.params).await?,
         "bundle.schedule" => schedule(&state, request.params)?,
         "bundle.list" => serde_json::to_value(list(&state).map_err(internal)?).map_err(internal)?,
         "bundle.cancel" => cancel(&state, &request.params)?,
@@ -200,6 +225,117 @@ async fn rpc(
         _ => return Err((StatusCode::BAD_REQUEST, "method is not allowlisted".into())),
     };
     Ok(Json(RpcResponse { result }))
+}
+
+async fn bitcoin_tip(state: &BridgeState) -> Result<serde_json::Value, (StatusCode, String)> {
+    let height = core_rpc::<u32>(state, "getblockcount", serde_json::json!([]))
+        .await
+        .map_err(internal)?;
+    let hash = core_rpc::<String>(state, "getblockhash", serde_json::json!([height]))
+        .await
+        .map_err(internal)?;
+    Ok(serde_json::json!({ "height": height, "hash": hash }))
+}
+
+async fn bitcoin_utxos(
+    state: &BridgeState,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let address_text = required_string(&value, "address")?;
+    if address_text.len() > 100 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "funding address is too long".into(),
+        ));
+    }
+    let address = Address::from_str(address_text)
+        .map_err(bad_request)?
+        .require_network(state.network.bitcoin())
+        .map_err(bad_request)?;
+    if address.script_pubkey().is_p2tr() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Taproot funding is manual-only because it may carry non-Bitcoin assets".into(),
+        ));
+    }
+    let scan = core_rpc::<serde_json::Value>(
+        state,
+        "scantxoutset",
+        serde_json::json!(["start", [format!("addr({address_text})")]]),
+    )
+    .await
+    .map_err(internal)?;
+    if scan.get("success").and_then(serde_json::Value::as_bool) != Some(true) {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "Bitcoin Core UTXO scan did not complete".into(),
+        ));
+    }
+    let scan_height = scan
+        .get("height")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|height| u32::try_from(height).ok())
+        .ok_or((StatusCode::BAD_GATEWAY, "Core omitted scan height".into()))?;
+    let rows = scan
+        .get("unspents")
+        .and_then(serde_json::Value::as_array)
+        .ok_or((StatusCode::BAD_GATEWAY, "Core omitted UTXO results".into()))?;
+    if rows.len() > 1_000 {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "UTXO result exceeds limit".into(),
+        ));
+    }
+    let mut utxos = Vec::with_capacity(rows.len());
+    for row in rows {
+        let txid = required_string(row, "txid")?;
+        bitcoin::Txid::from_str(txid).map_err(bad_request)?;
+        let vout = row
+            .get("vout")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or((
+                StatusCode::BAD_GATEWAY,
+                "Core returned invalid UTXO vout".into(),
+            ))?;
+        let script = required_string(row, "scriptPubKey")?;
+        if script.len() > 20_000
+            || script.len() % 2 != 0
+            || !script.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                "Core returned invalid UTXO script".into(),
+            ));
+        }
+        let amount_value = row
+            .get("amount")
+            .ok_or((StatusCode::BAD_GATEWAY, "Core omitted UTXO amount".into()))?;
+        let amount_text = amount_value
+            .as_str()
+            .map_or_else(|| amount_value.to_string(), str::to_owned);
+        let value_sats = Amount::from_str_in(&amount_text, Denomination::Bitcoin)
+            .map_err(internal)?
+            .to_sat();
+        let height = row
+            .get("height")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(scan_height);
+        let confirmations = scan_height.saturating_sub(height).saturating_add(1);
+        if row
+            .get("coinbase")
+            .and_then(serde_json::Value::as_bool)
+            .is_some_and(|coinbase| coinbase && confirmations < 101)
+        {
+            continue;
+        }
+        utxos.push(serde_json::json!({
+            "txid": txid, "vout": vout, "value_sats": value_sats,
+            "script_pubkey_hex": script.to_lowercase(), "confirmations": confirmations
+        }));
+    }
+    Ok(serde_json::json!({ "height": scan_height, "utxos": utxos }))
 }
 
 async fn fetch_delegation(
@@ -668,6 +804,8 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bitcoin::key::Secp256k1;
+    use bitcoin::secp256k1::{PublicKey, SecretKey};
 
     #[test]
     fn tor_proxy_requires_proxy_dns_and_loopback() {
@@ -684,5 +822,54 @@ mod tests {
         assert!(validate_origin("http://127.0.0.1:5173/path").is_err());
         assert!(validate_origin("https://ono.example/path").is_err());
         assert!(validate_origin("http://example.com:5173").is_err());
+    }
+
+    #[tokio::test]
+    async fn core_utxo_lookup_converts_exact_sats_and_confirmations() {
+        async fn mock(Json(request): Json<serde_json::Value>) -> Json<serde_json::Value> {
+            let result = match request["method"].as_str() {
+                Some("scantxoutset") => serde_json::json!({
+                    "success": true,
+                    "height": 200,
+                    "unspents": [{
+                        "txid": "11".repeat(32), "vout": 2, "scriptPubKey": "0014".to_owned() + &"22".repeat(20),
+                        "amount": 0.001, "height": 190, "coinbase": false
+                    }]
+                }),
+                _ => serde_json::Value::Null,
+            };
+            Json(serde_json::json!({ "result": result, "error": null }))
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, Router::new().route("/", post(mock)))
+                .await
+                .unwrap();
+        });
+        let state = BridgeState {
+            network: BridgeNetwork::Signet,
+            allowed_origin: "http://127.0.0.1:5173".into(),
+            pairing_hash: [0; 32],
+            auth: Arc::new(Mutex::new(None)),
+            database: PathBuf::from("unused-test.sqlite"),
+            rpc_url: Some(format!("http://{address}")),
+            client: Client::builder().build().unwrap(),
+            tor_client: None,
+        };
+        let secret = SecretKey::from_slice(&[1; 32]).unwrap();
+        let public = PublicKey::from_secret_key(&Secp256k1::new(), &secret);
+        let public = bitcoin::CompressedPublicKey(public);
+        let funding_address = Address::p2wpkh(&public, bitcoin::Network::Signet);
+        let result = bitcoin_utxos(
+            &state,
+            serde_json::json!({ "address": funding_address.to_string() }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["height"], 200);
+        assert_eq!(result["utxos"][0]["value_sats"], 100_000);
+        assert_eq!(result["utxos"][0]["confirmations"], 11);
+        task.abort();
     }
 }

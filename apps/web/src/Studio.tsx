@@ -11,6 +11,7 @@ import init, {
   extractFinalizedPsbt,
   decryptAdKeyBundle,
   keyBundlePublicKey,
+  selectFundingInputs,
   signRecord,
   validateFinalizedTransaction,
 } from './ono-wasm/ono_wasm';
@@ -47,6 +48,15 @@ interface ScheduleResult {
   txid: string;
   existing?: boolean;
 }
+interface FundingValue {
+  txid: string;
+  vout: number;
+  value_sats: bigint;
+  script_pubkey_hex: string;
+}
+interface BridgeUtxo extends FundingValue {
+  confirmations: number;
+}
 
 const scopeBytes: Record<Scope, number> = { hourly: 0, daily: 1, weekly: 2, monthly: 3 };
 let wasmReady: Promise<unknown> | undefined;
@@ -72,6 +82,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
   const [scheduled, setScheduled] = useState<Partial<Record<BundleRole, ScheduleResult>>>({});
   const [wallets, setWallets] = useState<WalletAdapter[]>([]);
   const [walletId, setWalletId] = useState('');
+  const [selectedFunding, setSelectedFunding] = useState<FundingValue[]>([]);
 
   useEffect(() => {
     const session = loadBridgeSession();
@@ -168,16 +179,20 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
       ]);
       const changeScript = hexBytes(required(data, 'changeScript'));
       const refundScript = hexBytes(required(data, 'refundScript'));
+      const funding: FundingValue[] =
+        selectedFunding.length > 0
+          ? selectedFunding
+          : [
+              {
+                txid: required(data, 'txid'),
+                vout: Number(required(data, 'vout')),
+                value_sats: BigInt(required(data, 'inputSats')),
+                script_pubkey_hex: required(data, 'inputScript'),
+              },
+            ];
       const result = buildSlotBundle(
         record,
-        [
-          {
-            txid: required(data, 'txid'),
-            vout: Number(required(data, 'vout')),
-            value_sats: BigInt(required(data, 'inputSats')),
-            script_pubkey_hex: required(data, 'inputScript'),
-          },
-        ],
+        funding,
         changeScript,
         refundScript,
         BigInt(required(data, 'primaryFee')),
@@ -295,7 +310,10 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
         role,
         psbtV0: reviewed,
         signingAddress,
-        inputIndexes: [0],
+        inputIndexes: Array.from(
+          { length: selectedFunding.length > 0 ? selectedFunding.length : 1 },
+          (_, index) => index,
+        ),
         network: 'signet',
       });
       const rawTransaction = extractFinalizedPsbt(reviewed, signedPsbt);
@@ -320,6 +338,45 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
       setPairingCode('');
       setBridgeStatus('Paired for this browser tab. Capability remains in session storage.');
     } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function discoverPrivateUtxos() {
+    if (!bridgeSession || !form.current) {
+      setError('Pair the local bridge first');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      wasmReady ??= init();
+      await wasmReady;
+      const data = new FormData(form.current);
+      const address = required(data, 'signingAddress');
+      const burnSats = BigInt(burn);
+      const replacementFee = BigInt(required(data, 'replacementFee'));
+      const cancelFee = BigInt(required(data, 'cancelFee'));
+      const adTarget = burnSats + replacementFee + 546n;
+      const cancelTarget = cancelFee + 546n;
+      const requiredSats = adTarget > cancelTarget ? adTarget : cancelTarget;
+      const response = await bridgeRpc<{
+        height: number;
+        utxos: Array<Omit<BridgeUtxo, 'value_sats'> & { value_sats: number }>;
+      }>(bridgeSession, 'bitcoin.utxos', { address });
+      const candidates = response.utxos.map((utxo) => ({
+        ...utxo,
+        value_sats: BigInt(utxo.value_sats),
+      }));
+      const selected = selectFundingInputs(candidates, requiredSats) as FundingValue[];
+      setSelectedFunding(selected);
+      setBridgeStatus(
+        `Selected ${selected.length} confirmed Core UTXO${selected.length === 1 ? '' : 's'} at height ${response.height}.`,
+      );
+    } catch (cause) {
+      setSelectedFunding([]);
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
@@ -380,7 +437,14 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
         ref={form}
         className="studio-grid"
         onSubmit={construct}
-        onInput={(event) => queueDraftSave(event.currentTarget)}
+        onInput={(event) => {
+          if (
+            event.target instanceof HTMLInputElement &&
+            ['burn', 'replacementFee', 'cancelFee', 'signingAddress'].includes(event.target.name)
+          )
+            setSelectedFunding([]);
+          queueDraftSave(event.currentTarget);
+        }}
       >
         <ol className="steps">
           <li className="current">
@@ -461,7 +525,12 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
             </label>
             <label>
               CONFIRMED INPUT TXID
-              <input name="txid" required pattern="[0-9a-fA-F]{64}" />
+              <input
+                name="txid"
+                required={selectedFunding.length === 0}
+                disabled={selectedFunding.length > 0}
+                pattern="[0-9a-fA-F]{64}"
+              />
             </label>
             <label>
               FUNDING SIGNING ADDRESS
@@ -473,15 +542,31 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
             </label>
             <label>
               INPUT VOUT
-              <input name="vout" required type="number" min="0" />
+              <input
+                name="vout"
+                required={selectedFunding.length === 0}
+                disabled={selectedFunding.length > 0}
+                type="number"
+                min="0"
+              />
             </label>
             <label>
               INPUT VALUE SATS
-              <input name="inputSats" required inputMode="numeric" />
+              <input
+                name="inputSats"
+                required={selectedFunding.length === 0}
+                disabled={selectedFunding.length > 0}
+                inputMode="numeric"
+              />
             </label>
             <label>
               INPUT SCRIPTPUBKEY HEX
-              <input name="inputScript" required pattern="[0-9a-fA-F]+" />
+              <input
+                name="inputScript"
+                required={selectedFunding.length === 0}
+                disabled={selectedFunding.length > 0}
+                pattern="[0-9a-fA-F]+"
+              />
             </label>
             <label>
               CHANGE SCRIPTPUBKEY HEX
@@ -517,6 +602,64 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               CLEAR LOCAL DRAFT
             </Button>
           </div>
+          <fieldset className="bridge-pairing">
+            <legend>PRIVATE FUNDING / LOCAL CORE BRIDGE</legend>
+            <p>{bridgeStatus}</p>
+            {!bridgeSession && (
+              <>
+                <label>
+                  LOOPBACK BRIDGE URL
+                  <input
+                    value={bridgeUrl}
+                    onChange={(event) => setBridgeUrl(event.target.value)}
+                    placeholder="http://127.0.0.1:49152"
+                  />
+                </label>
+                <label>
+                  ONE-TIME PAIRING CODE
+                  <input
+                    value={pairingCode}
+                    onChange={(event) => setPairingCode(event.target.value.toLowerCase())}
+                    autoComplete="off"
+                  />
+                </label>
+                <Button type="button" disabled={busy} onClick={() => void pairLocalBridge()}>
+                  PAIR LOCAL BRIDGE
+                </Button>
+              </>
+            )}
+            {bridgeSession && (
+              <div className="key-actions">
+                <Button
+                  type="button"
+                  disabled={busy || Number(burn) < 1000}
+                  onClick={() => void discoverPrivateUtxos()}
+                >
+                  SELECT CONFIRMED CORE UTXOs
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    clearBridgeSession();
+                    setBridgeSession(undefined);
+                    setSelectedFunding([]);
+                    setBridgeStatus('Bridge session removed from this tab.');
+                  }}
+                >
+                  FORGET BRIDGE
+                </Button>
+              </div>
+            )}
+            {selectedFunding.map((input) => (
+              <small key={`${input.txid}:${input.vout}`}>
+                {input.txid}:{input.vout} · {input.value_sats.toLocaleString()} SATS
+              </small>
+            ))}
+            <small>
+              The address is sent only to your paired loopback bridge and Bitcoin Core. Selection
+              prefers one sufficient coin, then the fewest inputs.
+            </small>
+          </fieldset>
           <div className="warning">
             The cancel is mitigation, not a guarantee. A miner may confirm the burn after broadcast.
             Taproot inputs may carry non-Bitcoin assets; use a dedicated payment UTXO.
@@ -647,42 +790,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               <fieldset className="bridge-pairing">
                 <legend>OPTIONAL LOCAL BROADCAST BRIDGE</legend>
                 <p>{bridgeStatus}</p>
-                <label>
-                  LOOPBACK BRIDGE URL
-                  <input
-                    value={bridgeUrl}
-                    onChange={(event) => setBridgeUrl(event.target.value)}
-                    placeholder="http://127.0.0.1:49152"
-                  />
-                </label>
-                {!bridgeSession && (
-                  <label>
-                    ONE-TIME PAIRING CODE
-                    <input
-                      value={pairingCode}
-                      onChange={(event) => setPairingCode(event.target.value.toLowerCase())}
-                      autoComplete="off"
-                    />
-                  </label>
-                )}
-                <div className="key-actions">
-                  {!bridgeSession ? (
-                    <Button type="button" disabled={busy} onClick={() => void pairLocalBridge()}>
-                      PAIR BRIDGE
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        clearBridgeSession();
-                        setBridgeSession(undefined);
-                        setScheduled({});
-                        setBridgeStatus('Bridge session removed from this tab.');
-                      }}
-                    >
-                      FORGET BRIDGE
-                    </Button>
-                  )}
+                <div>
                   <Button
                     type="button"
                     disabled={

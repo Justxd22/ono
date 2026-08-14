@@ -23,6 +23,6 @@ pub use ranking::{BoardEntry, ChainPosition, Observation, rank_observations};
 pub use record::{MAGIC, MIN_BURN_SATS, PAYLOAD_LEN, RecordV1, SignedRecordV1};
 pub use timing::{Network, Scope, epoch_start, slots_for_epoch};
 pub use tx_bundle::{
-    FundingInput, SlotBundle, SlotBundleFees, build_slot_bundle, extract_finalized_psbt,
-    validate_finalized_transaction,
+    FundingCandidate, FundingInput, SlotBundle, SlotBundleFees, build_slot_bundle,
+    extract_finalized_psbt, select_funding_inputs, validate_finalized_transaction,
 };

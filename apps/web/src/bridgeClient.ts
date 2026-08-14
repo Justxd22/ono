@@ -6,6 +6,8 @@ export interface BridgeSession {
 
 export type BridgeMethod =
   | 'status'
+  | 'bitcoin.tip'
+  | 'bitcoin.utxos'
   | 'bundle.schedule'
   | 'bundle.list'
   | 'bundle.cancel'

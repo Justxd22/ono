@@ -1,11 +1,12 @@
 use bitcoin::{Amount, OutPoint, ScriptBuf, TxOut, Txid};
 use ed25519_dalek::SigningKey;
 use ono_protocol::{
-    DelegationV1, EncryptedAdKeyBundleV1, FundingInput, ManifestV1, Network, Observation, RecordV1,
-    Scope, SignedRecordV1, SlotBundleFees, build_slot_bundle, decode_onion_v3,
-    decrypt_ad_key_bundle, encode_onion_v3, encrypt_ad_key_bundle, epoch_start,
+    DelegationV1, EncryptedAdKeyBundleV1, FundingCandidate, FundingInput, ManifestV1, Network,
+    Observation, RecordV1, Scope, SignedRecordV1, SlotBundleFees, build_slot_bundle,
+    decode_onion_v3, decrypt_ad_key_bundle, encode_onion_v3, encrypt_ad_key_bundle, epoch_start,
     extract_finalized_psbt as extract_finalized_psbt_core, parse_block_observations,
-    rank_observations, slots_for_epoch, validate_finalized_transaction, verify_header_segment,
+    rank_observations, select_funding_inputs, slots_for_epoch, validate_finalized_transaction,
+    verify_header_segment,
 };
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -322,12 +323,51 @@ pub fn verify_delegation_value(
     serde_wasm_bindgen::to_value(&delegation).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct FundingInputValue {
     txid: String,
     vout: u32,
     value_sats: u64,
     script_pubkey_hex: String,
+}
+
+#[derive(Deserialize)]
+struct FundingCandidateValue {
+    #[serde(flatten)]
+    input: FundingInputValue,
+    confirmations: u32,
+}
+
+/// Selects a deterministic confirmed funding set without trusting JavaScript arithmetic.
+///
+/// # Errors
+///
+/// Returns a JavaScript error for malformed/duplicate/unconfirmed candidates, resource limits,
+/// arithmetic overflow, or insufficient total value.
+#[wasm_bindgen(js_name = selectFundingInputs)]
+pub fn select_funding_input_values(value: JsValue, required_sats: u64) -> Result<JsValue, JsValue> {
+    let values: Vec<FundingCandidateValue> = serde_wasm_bindgen::from_value(value)
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let candidates = values
+        .into_iter()
+        .map(|value| {
+            Ok(FundingCandidate {
+                input: funding_input(value.input)?,
+                confirmations: value.confirmations,
+            })
+        })
+        .collect::<Result<Vec<_>, JsValue>>()?;
+    let selected = select_funding_inputs(candidates, required_sats).map_err(js_error)?;
+    let output = selected
+        .into_iter()
+        .map(|input| FundingInputValue {
+            txid: input.outpoint.txid.to_string(),
+            vout: input.outpoint.vout,
+            value_sats: input.witness_utxo.value.to_sat(),
+            script_pubkey_hex: hex::encode(input.witness_utxo.script_pubkey.as_bytes()),
+        })
+        .collect::<Vec<_>>();
+    serde_wasm_bindgen::to_value(&output).map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 #[derive(Serialize)]
@@ -364,19 +404,7 @@ pub fn build_slot_bundle_value(
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let inputs: Vec<FundingInput> = values
         .into_iter()
-        .map(|value| {
-            let txid = Txid::from_str(&value.txid)
-                .map_err(|_| JsValue::from_str("invalid funding txid"))?;
-            let script = hex::decode(value.script_pubkey_hex)
-                .map_err(|_| JsValue::from_str("invalid funding script hex"))?;
-            Ok(FundingInput {
-                outpoint: OutPoint::new(txid, value.vout),
-                witness_utxo: TxOut {
-                    value: Amount::from_sat(value.value_sats),
-                    script_pubkey: ScriptBuf::from_bytes(script),
-                },
-            })
-        })
+        .map(funding_input)
         .collect::<Result<_, JsValue>>()?;
     let fees = SlotBundleFees {
         primary: primary_fee,
@@ -402,6 +430,20 @@ pub fn build_slot_bundle_value(
         cancel_fee,
     };
     serde_wasm_bindgen::to_value(&value).map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+fn funding_input(value: FundingInputValue) -> Result<FundingInput, JsValue> {
+    let txid =
+        Txid::from_str(&value.txid).map_err(|_| JsValue::from_str("invalid funding txid"))?;
+    let script = hex::decode(value.script_pubkey_hex)
+        .map_err(|_| JsValue::from_str("invalid funding script hex"))?;
+    Ok(FundingInput {
+        outpoint: OutPoint::new(txid, value.vout),
+        witness_utxo: TxOut {
+            value: Amount::from_sat(value.value_sats),
+            script_pubkey: ScriptBuf::from_bytes(script),
+        },
+    })
 }
 
 /// Revalidates a wallet-finalized transaction against the exact reviewed PSBT.

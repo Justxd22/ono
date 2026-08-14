@@ -44,6 +44,13 @@ Automatic selection uses only confirmed UTXOs for a payment address the user sup
 Public Esplora lookup is opt-in and warns that the address is disclosed. Private options
 are the local bridge/Core or manual outpoints with amount and scriptPubKey.
 
+The implemented private path calls Core's descriptor-restricted UTXO scan through the paired
+loopback bridge. Wrong-network addresses, immature coinbase outputs, Taproot automatic selection,
+duplicates, unconfirmed outputs, zero values, and oversized candidate/input sets are rejected.
+Rust deterministically prefers the smallest sufficient single coin; only when none exists does it
+use largest-first selection to minimize the number of linked inputs. Changing the burn, fees, or
+funding address invalidates the selection.
+
 Taproot inputs and inputs that may carry ordinals, inscriptions, runes, or other assets
 are manual-only and require a danger acknowledgement. Coin selection MUST NOT assume such
 assets are absent. Use deterministic selection, bounded fees, dust-aware change, and avoid

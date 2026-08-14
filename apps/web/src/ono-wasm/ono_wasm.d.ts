@@ -125,6 +125,16 @@ export function parseBlock(network: number, height: number, bytes: Uint8Array): 
 export function rankObservations(value: any): any;
 
 /**
+ * Selects a deterministic confirmed funding set without trusting JavaScript arithmetic.
+ *
+ * # Errors
+ *
+ * Returns a JavaScript error for malformed/duplicate/unconfirmed candidates, resource limits,
+ * arithmetic overflow, or insufficient total value.
+ */
+export function selectFundingInputs(value: any, required_sats: bigint): any;
+
+/**
  * Signs and serializes an exact ONO v1 record with a locally held ad key.
  *
  * # Errors
@@ -199,6 +209,7 @@ export interface InitOutput {
     readonly keyBundlePublicKey: (a: number, b: number) => [number, number, number, number];
     readonly parseBlock: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly rankObservations: (a: any) => [number, number, number];
+    readonly selectFundingInputs: (a: any, b: bigint) => [number, number, number];
     readonly signRecord: (a: number, b: number, c: number, d: bigint, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly validateFinalizedTransaction: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly verifyDelegation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];

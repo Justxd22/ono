@@ -14,6 +14,7 @@ export const extractFinalizedPsbt: (a: number, b: number, c: number, d: number) 
 export const keyBundlePublicKey: (a: number, b: number) => [number, number, number, number];
 export const parseBlock: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const rankObservations: (a: any) => [number, number, number];
+export const selectFundingInputs: (a: any, b: bigint) => [number, number, number];
 export const signRecord: (a: number, b: number, c: number, d: bigint, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
 export const validateFinalizedTransaction: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const verifyDelegation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];

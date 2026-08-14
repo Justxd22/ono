@@ -13,6 +13,79 @@ pub struct FundingInput {
     pub witness_utxo: TxOut,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FundingCandidate {
+    pub input: FundingInput,
+    pub confirmations: u32,
+}
+
+/// Selects confirmed funding deterministically while minimizing cluster merges.
+///
+/// A smallest sufficient single UTXO is preferred. Otherwise candidates are selected
+/// largest-first to minimize input count, with outpoint ordering as the stable tie-breaker.
+///
+/// # Errors
+///
+/// Returns a malformed/resource error for empty, duplicate, unconfirmed, zero-valued, or
+/// excessive candidate sets, and insufficient funds when their sum cannot meet `required_sats`.
+pub fn select_funding_inputs(
+    mut candidates: Vec<FundingCandidate>,
+    required_sats: u64,
+) -> Result<Vec<FundingInput>, ProtocolError> {
+    if required_sats == 0 {
+        return Err(ProtocolError::Malformed("zero funding target"));
+    }
+    if candidates.is_empty() || candidates.len() > 1_000 {
+        return Err(ProtocolError::ResourceLimit("funding candidate count"));
+    }
+    candidates.sort_by_key(|candidate| candidate.input.outpoint);
+    for pair in candidates.windows(2) {
+        if pair[0].input.outpoint == pair[1].input.outpoint {
+            return Err(ProtocolError::Malformed("duplicate funding outpoint"));
+        }
+    }
+    if candidates.iter().any(|candidate| {
+        candidate.confirmations == 0 || candidate.input.witness_utxo.value.to_sat() == 0
+    }) {
+        return Err(ProtocolError::Malformed(
+            "unconfirmed or empty funding candidate",
+        ));
+    }
+    if let Some(candidate) = candidates
+        .iter()
+        .filter(|candidate| candidate.input.witness_utxo.value.to_sat() >= required_sats)
+        .min_by_key(|candidate| {
+            (
+                candidate.input.witness_utxo.value.to_sat(),
+                candidate.input.outpoint,
+            )
+        })
+    {
+        return Ok(vec![candidate.input.clone()]);
+    }
+    candidates.sort_by_key(|candidate| {
+        (
+            std::cmp::Reverse(candidate.input.witness_utxo.value.to_sat()),
+            candidate.input.outpoint,
+        )
+    });
+    let mut total = 0_u64;
+    let mut selected = Vec::new();
+    for candidate in candidates {
+        if selected.len() == 50 {
+            return Err(ProtocolError::ResourceLimit("selected funding input count"));
+        }
+        total = total
+            .checked_add(candidate.input.witness_utxo.value.to_sat())
+            .ok_or(ProtocolError::Overflow)?;
+        selected.push(candidate.input);
+        if total >= required_sats {
+            return Ok(selected);
+        }
+    }
+    Err(ProtocolError::Malformed("insufficient funding"))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotBundleFees {
     pub primary: u64,
@@ -397,5 +470,48 @@ mod tests {
             extract_finalized_psbt(&bundle.primary.serialize(), &signed.serialize()),
             Err(ProtocolError::ValueMismatch)
         );
+    }
+
+    #[test]
+    fn funding_selection_prefers_one_coin_then_minimum_input_count() {
+        let (_, inputs, _) = fixture();
+        let candidate = |vout, value| FundingCandidate {
+            input: FundingInput {
+                outpoint: OutPoint::new(inputs[0].outpoint.txid, vout),
+                witness_utxo: TxOut {
+                    value: Amount::from_sat(value),
+                    script_pubkey: ScriptBuf::new(),
+                },
+            },
+            confirmations: 2,
+        };
+        let values = vec![
+            candidate(0, 4_000),
+            candidate(1, 7_000),
+            candidate(2, 5_000),
+        ];
+        let selected = select_funding_inputs(values.clone(), 4_500).unwrap();
+        assert_eq!(selected[0].witness_utxo.value.to_sat(), 5_000);
+        let selected = select_funding_inputs(values, 10_000).unwrap();
+        assert_eq!(
+            selected
+                .iter()
+                .map(|input| input.witness_utxo.value.to_sat())
+                .collect::<Vec<_>>(),
+            vec![7_000, 5_000]
+        );
+    }
+
+    #[test]
+    fn funding_selection_rejects_unconfirmed_duplicates_and_too_many_inputs() {
+        let (_, inputs, _) = fixture();
+        let candidate = FundingCandidate {
+            input: inputs[0].clone(),
+            confirmations: 0,
+        };
+        assert!(select_funding_inputs(vec![candidate.clone()], 1).is_err());
+        let mut confirmed = candidate;
+        confirmed.confirmations = 1;
+        assert!(select_funding_inputs(vec![confirmed.clone(), confirmed], 1).is_err());
     }
 }

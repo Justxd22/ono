@@ -37,6 +37,12 @@ export interface DelegationObservation {
   height: number;
   transport: 'bridge' | 'direct';
 }
+export interface CachedRawBlock {
+  hash: string;
+  height: number;
+  bytes: Uint8Array;
+  cachedAt: number;
+}
 
 class OnoDatabase extends Dexie {
   snapshots!: EntityTable<CachedBoardSnapshot, 'network'>;
@@ -45,6 +51,7 @@ class OnoDatabase extends Dexie {
   preferences!: EntityTable<Preference, 'key'>;
   manifests!: EntityTable<CachedManifest, 'hash'>;
   delegations!: EntityTable<DelegationObservation, 'key'>;
+  rawBlocks!: EntityTable<CachedRawBlock, 'hash'>;
 
   constructor() {
     super('ono-observatory');
@@ -62,6 +69,15 @@ class OnoDatabase extends Dexie {
       preferences: '&key',
       manifests: '&hash, verifiedAt',
       delegations: '&key, observedAt',
+    });
+    this.version(5).stores({
+      snapshots: '&network, verifiedAt',
+      drafts: '&id, savedAt',
+      policySequences: '&kind, sequence',
+      preferences: '&key',
+      manifests: '&hash, verifiedAt',
+      delegations: '&key, observedAt',
+      rawBlocks: '&hash, height, cachedAt',
     });
   }
 }
@@ -107,6 +123,25 @@ export async function loadDelegation(key: string): Promise<DelegationObservation
 }
 export async function saveDelegation(value: DelegationObservation): Promise<void> {
   await database.delegations.put({ ...value, bytes: Uint8Array.from(value.bytes) });
+}
+export async function loadRawBlock(hash: string): Promise<Uint8Array | undefined> {
+  const cached = await database.rawBlocks.get(hash);
+  return cached ? Uint8Array.from(cached.bytes) : undefined;
+}
+export async function saveRawBlock(hash: string, height: number, bytes: Uint8Array): Promise<void> {
+  await database.transaction('rw', database.rawBlocks, async () => {
+    await database.rawBlocks.put({
+      hash,
+      height,
+      bytes: Uint8Array.from(bytes),
+      cachedAt: Date.now(),
+    });
+    const excess = (await database.rawBlocks.count()) - 32;
+    if (excess > 0) {
+      const oldest = await database.rawBlocks.orderBy('cachedAt').limit(excess).primaryKeys();
+      await database.rawBlocks.bulkDelete(oldest);
+    }
+  });
 }
 export async function clearAllLocalData(): Promise<void> {
   await database.transaction('rw', database.tables, async () => {

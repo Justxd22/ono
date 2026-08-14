@@ -100,6 +100,31 @@ describe('scanCurrentSlots', () => {
     ];
     await expect(scanCurrentSlots('mainnet', sources)).rejects.toThrow(/quorum/i);
   });
+
+  it('rechecks a cached block hash and avoids redundant raw-block downloads', async () => {
+    const block = new Uint8Array(81);
+    block[0] = 2;
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('one', 980_642, blockHash, block),
+      new MockSource('two', 980_642, blockHash, block),
+    ];
+    const rawBlockSpies = sources.map((source) => vi.spyOn(source, 'rawBlock'));
+    const snapshot = await scanCurrentSlots(
+      'mainnet',
+      sources,
+      undefined,
+      {
+        height: 980_640,
+        header: block.slice(0, 80),
+        epochBoundaryHeight: 979_776,
+        epochBoundaryHeader: block.slice(0, 80),
+      },
+      { load: async () => block, save: vi.fn() },
+    );
+    expect(snapshot.blocks).toHaveLength(2);
+    expect(rawBlockSpies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
+  });
 });
 
 describe('scanEpochSlots', () => {

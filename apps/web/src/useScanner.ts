@@ -15,9 +15,13 @@ import {
   loadCachedSnapshot,
   loadPolicySequence,
   saveCachedSnapshot,
+  loadRawBlock,
+  saveRawBlock,
 } from './db';
 import { fetchVerifiedPolicy } from './signedPolicy';
 import { selectPolicyKeys } from './policyKeys';
+
+const rawBlockCache = { load: loadRawBlock, save: saveRawBlock };
 
 export interface BoardEntry {
   onion_key: number[];
@@ -198,6 +202,7 @@ export function useScanner(): ScannerState {
           sources,
           controller.signal,
           checkpoint,
+          rawBlockCache,
         );
         setState({
           status: 'loading',
@@ -267,6 +272,7 @@ export function useScanner(): ScannerState {
         epoch,
         controller.signal,
         context.checkpoint,
+        rawBlockCache,
       );
       const parsed = await parseInWorker(worker, context.network, snapshot, controller.signal);
       setHistorical({

@@ -48,6 +48,11 @@ export interface HeaderChainProof extends HeaderCheckpoint {
   headers: Uint8Array;
 }
 
+export interface RawBlockCache {
+  load(hash: Hex32): Promise<Uint8Array | undefined>;
+  save(hash: Hex32, height: number, bytes: Uint8Array): Promise<void>;
+}
+
 export class SourceError extends Error {
   constructor(
     readonly sourceId: string,
@@ -411,6 +416,7 @@ export async function scanCurrentSlots(
   sources: readonly BitcoinSource[],
   signal?: AbortSignal,
   checkpoint?: HeaderCheckpoint,
+  cache?: RawBlockCache,
 ): Promise<ScanSnapshot> {
   if (sources.length < 2) {
     throw new SourceError('quorum', 'unsupported', 'At least two independent sources are required');
@@ -457,21 +463,24 @@ export async function scanCurrentSlots(
   for (const height of requestedHeights) {
     if (signal?.aborted) throw signal.reason;
     const quorum = await hashQuorumAtHeight(sources, height, signal, sourceFailures);
-    let verified: Uint8Array | undefined;
-    for (const source of quorum.sources) {
-      try {
-        const candidate = await source.rawBlock(quorum.hash, signal);
-        if (!(await rawBlockMatchesHash(candidate, quorum.hash))) {
-          throw new SourceError(
-            source.id,
-            'malformed',
-            'Raw block header does not match quorum hash',
-          );
+    let verified = await loadVerifiedCachedBlock(cache, quorum.hash);
+    if (!verified) {
+      for (const source of quorum.sources) {
+        try {
+          const candidate = await source.rawBlock(quorum.hash, signal);
+          if (!(await rawBlockMatchesHash(candidate, quorum.hash))) {
+            throw new SourceError(
+              source.id,
+              'malformed',
+              'Raw block header does not match quorum hash',
+            );
+          }
+          verified = candidate;
+          await saveCachedBlock(cache, quorum.hash, height, candidate);
+          break;
+        } catch (error) {
+          recordFailure(sourceFailures, source.id, error);
         }
-        verified = candidate;
-        break;
-      } catch (error) {
-        recordFailure(sourceFailures, source.id, error);
       }
     }
     if (!verified) {
@@ -506,6 +515,7 @@ export async function scanEpochSlots(
   epochStart: number,
   signal?: AbortSignal,
   checkpoint?: HeaderCheckpoint,
+  cache?: RawBlockCache,
 ): Promise<ScanSnapshot> {
   if (sources.length < 2)
     throw new SourceError('quorum', 'unsupported', 'At least two independent sources are required');
@@ -537,20 +547,23 @@ export async function scanEpochSlots(
   for (const height of requestedHeights) {
     if (signal?.aborted) throw signal.reason;
     const quorum = await hashQuorumAtHeight(sources, height, signal, sourceFailures);
-    let verified: Uint8Array | undefined;
-    for (const source of quorum.sources) {
-      try {
-        const candidate = await source.rawBlock(quorum.hash, signal);
-        if (!(await rawBlockMatchesHash(candidate, quorum.hash)))
-          throw new SourceError(
-            source.id,
-            'malformed',
-            'Raw block header does not match quorum hash',
-          );
-        verified = candidate;
-        break;
-      } catch (error) {
-        recordFailure(sourceFailures, source.id, error);
+    let verified = await loadVerifiedCachedBlock(cache, quorum.hash);
+    if (!verified) {
+      for (const source of quorum.sources) {
+        try {
+          const candidate = await source.rawBlock(quorum.hash, signal);
+          if (!(await rawBlockMatchesHash(candidate, quorum.hash)))
+            throw new SourceError(
+              source.id,
+              'malformed',
+              'Raw block header does not match quorum hash',
+            );
+          verified = candidate;
+          await saveCachedBlock(cache, quorum.hash, height, candidate);
+          break;
+        } catch (error) {
+          recordFailure(sourceFailures, source.id, error);
+        }
       }
     }
     if (!verified)
@@ -687,6 +700,33 @@ async function rawBlockMatchesHash(rawBlock: Uint8Array, expected: Hex32): Promi
   const second = new Uint8Array(await crypto.subtle.digest('SHA-256', first));
   const displayed = bytesToHex(second.reverse());
   return displayed === expected;
+}
+
+async function loadVerifiedCachedBlock(
+  cache: RawBlockCache | undefined,
+  hash: Hex32,
+): Promise<Uint8Array | undefined> {
+  if (!cache) return undefined;
+  try {
+    const bytes = await cache.load(hash);
+    return bytes && (await rawBlockMatchesHash(bytes, hash)) ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function saveCachedBlock(
+  cache: RawBlockCache | undefined,
+  hash: Hex32,
+  height: number,
+  bytes: Uint8Array,
+): Promise<void> {
+  if (!cache) return;
+  try {
+    await cache.save(hash, height, bytes);
+  } catch {
+    // Persistence is an availability optimization and never changes verification outcome.
+  }
 }
 
 async function rawHeaderHash(rawHeader: Uint8Array): Promise<Hex32> {

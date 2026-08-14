@@ -21,7 +21,8 @@ XChaCha20-Poly1305 with fresh random salt/nonce. Memory containing secrets is wr
 
 Generate canonical `delegation.cbor` authorizing up to three ad keys. The UI tells the
 operator to serve it at `/.well-known/ono/v1/delegation.cbor`. Verification is an explicit
-Tor fetch by the bridge or direct onion-capable browser. Never ask for the onion identity
+Tor fetch through the paired bridge by default. A separately labeled, user-triggered direct fetch
+is available only as a fallback for onion-capable browsers. Never ask for the onion identity
 secret. Without Tor verification, continue with a clearly labeled ownership-unverified ad.
 
 ## 4. Build creative

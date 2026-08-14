@@ -6,6 +6,7 @@ import {
   type ManifestValue,
 } from '@ono/source-adapters';
 import init, { encodeOnion, verifyDelegation, verifyManifest } from './ono-wasm/ono_wasm';
+import { bridgeRpc, loadBridgeSession, type BridgeSession } from './bridgeClient';
 import type { BoardEntry } from './useScanner';
 
 let wasmReady: Promise<unknown> | undefined;
@@ -35,6 +36,7 @@ export function ProofDialog({
   const [ownershipDetail, setOwnershipDetail] = useState(
     'Requires an explicit Tor-authenticated delegation fetch',
   );
+  const [bridgeSession] = useState<BridgeSession | undefined>(() => loadBridgeSession());
   const hash = useMemo(() => hex(entry.manifest_hash), [entry.manifest_hash]);
   const onionKey = useMemo(() => hex(entry.onion_key), [entry.onion_key]);
   const adKey = useMemo(() => hex(entry.ad_key), [entry.ad_key]);
@@ -71,7 +73,12 @@ export function ProofDialog({
     return () => controller.abort();
   }, [creativeAllowed, hash, stores]);
 
-  async function verifyServiceControl() {
+  async function verifyServiceControl(path: 'bridge' | 'direct') {
+    if (path === 'bridge' && !bridgeSession) {
+      setOwnership('failed');
+      setOwnershipDetail('Pair the local bridge in Advertiser Studio first');
+      return;
+    }
     setOwnership('loading');
     setOwnershipDetail(
       'Requesting the exact onion well-known document; no redirects or credentials',
@@ -80,18 +87,18 @@ export function ProofDialog({
       wasmReady ??= init();
       await wasmReady;
       const hostname = encodeOnion(new Uint8Array(entry.onion_key));
-      const response = await fetch(`http://${hostname}/.well-known/ono/v1/delegation.cbor`, {
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        headers: { accept: 'application/cbor' },
-      });
-      if (!response.ok) throw new Error(`Onion service returned HTTP ${response.status}`);
-      const declared = Number(response.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > 1_024)
-        throw new Error('Delegation exceeds 1 KiB');
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.length > 1_024) throw new Error('Delegation exceeds 1 KiB');
+      const bytes =
+        path === 'bridge'
+          ? hexBytes(
+              (
+                await bridgeRpc<{ bytes_hex: string }>(
+                  bridgeSession as BridgeSession,
+                  'tor.fetchDelegation',
+                  { hostname },
+                )
+              ).bytes_hex,
+            )
+          : await fetchDirectDelegation(hostname);
       verifyDelegation(
         bytes,
         new Uint8Array(entry.onion_key),
@@ -100,11 +107,33 @@ export function ProofDialog({
       );
       setOwnership('observed');
       setOwnershipDetail(
-        `Authorization observed from ${hostname} over this browser's network path`,
+        `Authorization observed from ${hostname} over ${path === 'bridge' ? 'the paired Tor bridge' : "this browser's direct network path"}`,
       );
     } catch (error) {
       setOwnership('failed');
       setOwnershipDetail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function fetchCreativeOverBridge() {
+    if (!bridgeSession) return;
+    setContentState('loading');
+    setContentDetail('Requesting the exact committed content path over the paired Tor bridge');
+    try {
+      wasmReady ??= init();
+      await wasmReady;
+      const hostname = encodeOnion(new Uint8Array(entry.onion_key));
+      const result = await bridgeRpc<{ bytes_hex: string }>(bridgeSession, 'tor.fetchContent', {
+        hostname,
+        hash,
+      });
+      const bytes = hexBytes(result.bytes_hex);
+      setManifest(verifyManifest(hexBytes(hash), bytes) as ManifestValue);
+      setContentState('verified');
+      setContentDetail('Hash verified via the paired Tor bridge');
+    } catch (error) {
+      setContentState('unavailable');
+      setContentDetail(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -153,10 +182,33 @@ export function ProofDialog({
           {!creativeAllowed && (
             <Button onClick={() => setCreativeAllowed(true)}>REVEAL HASH-VERIFIED CREATIVE</Button>
           )}
-          <Button onClick={() => void verifyServiceControl()} disabled={ownership === 'loading'}>
+          <Button
+            onClick={() => void verifyServiceControl('bridge')}
+            disabled={ownership === 'loading' || !bridgeSession}
+          >
             {ownership === 'loading' ? 'VERIFYING OVER TOR…' : 'VERIFY ONION DELEGATION'}
           </Button>
+          {bridgeSession && (
+            <Button
+              onClick={() => void fetchCreativeOverBridge()}
+              disabled={contentState === 'loading'}
+            >
+              FETCH CREATIVE OVER TOR BRIDGE
+            </Button>
+          )}
+          <Button
+            onClick={() => void verifyServiceControl('direct')}
+            disabled={ownership === 'loading'}
+          >
+            DIRECT ONION FETCH (EXPLICIT FALLBACK)
+          </Button>
         </div>
+        {!bridgeSession && (
+          <div className="warning">
+            No paired bridge is available in this tab. Pair one in Advertiser Studio, or use the
+            explicit direct fallback only in an onion-capable browser.
+          </div>
+        )}
         {manifest && (
           <article className="manifest-preview">
             <p className="eyebrow">HASH-VERIFIED CREATIVE</p>
@@ -208,4 +260,23 @@ function hex(bytes: number[]): string {
 }
 function short(value: string): string {
   return `${value.slice(0, 10)}…${value.slice(-10)}`;
+}
+function hexBytes(value: string): Uint8Array {
+  if (value.length % 2 || !/^[0-9a-f]+$/.test(value))
+    throw new Error('Bridge returned invalid hex');
+  return Uint8Array.from(value.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16));
+}
+async function fetchDirectDelegation(hostname: string): Promise<Uint8Array> {
+  const response = await fetch(`http://${hostname}/.well-known/ono/v1/delegation.cbor`, {
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    headers: { accept: 'application/cbor' },
+  });
+  if (!response.ok) throw new Error(`Onion service returned HTTP ${response.status}`);
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > 1_024) throw new Error('Delegation exceeds 1 KiB');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > 1_024) throw new Error('Delegation exceeds 1 KiB');
+  return bytes;
 }

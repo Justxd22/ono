@@ -33,7 +33,7 @@ export function App() {
   const epoch = live?.snapshot.epochs[scopeKey];
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" id="top">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ONO home">
           <span className="brand-mark" aria-hidden="true">
@@ -70,7 +70,7 @@ export function App() {
         </nav>
       </header>
 
-      <main id="top">
+      <main id="main" tabIndex={-1}>
         {studio ? (
           <Studio epochs={live?.snapshot.epochs} />
         ) : (

@@ -31,3 +31,18 @@ jobs:
       - run: git diff --exit-code -- apps/web/src/ono-wasm
       - run: pnpm check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium firefox
+      - run: pnpm test:e2e

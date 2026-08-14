@@ -76,3 +76,8 @@ Mainnet creator release additionally requires the documented independent securit
 with critical/high findings resolved and a continuous Signet soak with exercised recovery
 paths. The soak duration and evidence are recorded in a release ADR; minimum target is 30
 days and 100 complete bundles across all scopes.
+
+The checked-in Playwright smoke suite runs the production build in Chromium and Firefox. It
+asserts keyboard entry to main content, the advertiser route, PWA registration and manifest,
+reduced-motion behavior, and absence of cookies while Bitcoin transports are deterministically
+stubbed. Run it with `pnpm test:e2e` after installing both Playwright browsers.

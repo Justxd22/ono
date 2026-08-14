@@ -194,6 +194,7 @@ async function policyFetch(url: string, accept: string, signal?: AbortSignal): P
     credentials: parsed.origin === window.location.origin ? 'same-origin' : 'omit',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
+    cache: 'no-store',
     headers: { accept },
     signal: signal ?? null,
   });

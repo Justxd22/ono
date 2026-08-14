@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '@ono/ui';
 import {
   fetchVerifiedManifest,
@@ -27,6 +27,7 @@ export function ProofDialog({
   onClose: () => void;
   safety: SafetyEntry[];
 }) {
+  const dialog = useRef<HTMLElement>(null);
   const [manifest, setManifest] = useState<ManifestValue>();
   const [contentState, setContentState] = useState<
     'private' | 'loading' | 'verified' | 'unavailable'
@@ -44,6 +45,45 @@ export function ProofDialog({
   const onionKey = useMemo(() => hex(entry.onion_key), [entry.onion_key]);
   const adKey = useMemo(() => hex(entry.ad_key), [entry.ad_key]);
   const confirmations = Math.max(1, tip - entry.latest_position.height + 1);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      previous?.focus();
+    };
+  }, []);
+
+  function handleDialogKey(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab' || !dialog.current) return;
+    const focusable = [
+      ...dialog.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialog.current.focus();
+      return;
+    }
+    const first = focusable[0]!;
+    const last = focusable.at(-1)!;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   useEffect(() => {
     if (!creativeAllowed) return;
@@ -149,10 +189,13 @@ export function ProofDialog({
       }}
     >
       <section
+        ref={dialog}
         className="proof-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="proof-title"
+        tabIndex={-1}
+        onKeyDown={handleDialogKey}
       >
         <header>
           <div>

@@ -12,6 +12,11 @@ serve the same immutable web bundle; only signed/same-origin runtime configurati
 4. Tor onion service fronting the same static origin and optional infrastructure paths.
 5. Optional user-local `ono bridge`; never deploy it as a public service.
 
+The service worker caches only the same-origin application shell and static assets. It excludes
+`ono-runtime.json` and every `/ono/v1/` infrastructure request, so policy, chain, content, and
+broadcast responses are never silently served from its cache. Offline navigation may display the
+last IndexedDB-verified board, visibly frozen until source quorum returns.
+
 Docker Compose is the reference single-host deployment, but images cannot assume a cloud
 vendor. Persist Core data and content separately. Run processes unprivileged, read-only
 root filesystem where practical, capability drop, resource/body limits, and explicit

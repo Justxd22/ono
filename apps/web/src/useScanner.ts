@@ -20,6 +20,7 @@ import {
 } from './db';
 import { fetchVerifiedPolicy } from './signedPolicy';
 import { selectPolicyKeys } from './policyKeys';
+import { cloneBlocksForWorker } from './scannerTransfer';
 
 const rawBlockCache = { load: loadRawBlock, save: saveRawBlock };
 
@@ -330,7 +331,7 @@ function parseInWorker(
         reject(new Error(event.data.error ?? 'Protocol worker failed'));
       else resolve({ boards: event.data.boards, observations: event.data.observations });
     };
-    const blocks = snapshot.blocks.map(({ height, rawBlock }) => ({ height, rawBlock }));
+    const blocks = cloneBlocksForWorker(snapshot);
     worker.postMessage(
       { id, network, blocks, headerProof: snapshot.headerProof },
       blocks.map(({ rawBlock }) => rawBlock.buffer),

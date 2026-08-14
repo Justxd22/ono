@@ -26,7 +26,7 @@ operational evidence.
 | P3.3   | Partial  | Animated UR PSBT transport; Base64/file and direct wallets are complete |
 | P3.4   | Partial  | Regtest restart, confirmation, conflict, and reorg scenario coverage    |
 | P4.1   | Complete | Operational load/abuse testing                                          |
-| P4.2   | Partial  | Retention scrub/eviction operations                                     |
+| P4.2   | Partial  | Capacity-aware retention/eviction operation                             |
 | P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills      |
 | P5.1   | External | 30-day/100-bundle Signet soak evidence                                  |
 | P5.2   | External | Independent security review and finding resolution                      |

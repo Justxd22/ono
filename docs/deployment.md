@@ -77,6 +77,11 @@ the observable proof and must return an ordinary not-found response without trac
 The reference store uses a mode-0700 data directory, unpredictable create-new temporary names,
 file synchronization, and atomic rename. Reads recheck both the filename hash and canonical CBOR
 before returning immutable content with an ETag. Corruption fails closed instead of serving bytes.
+At every startup it also scrubs all regular files in the content root. Exact hash-addressed,
+canonical manifests remain in place; partial writes, unsafe filenames, hash mismatches, and
+noncanonical blobs move into the mode-0700 `.quarantine` directory with collision-resistant names.
+The startup report states the verified and quarantined counts and the recovery location. Scrubbing
+does not delete quarantined material; operators inspect and remove it according to incident policy.
 
 ## Release procedure
 

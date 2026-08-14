@@ -65,6 +65,13 @@ pub async fn run(args: ContentStoreArgs) -> Result<(), Box<dyn std::error::Error
     validate_origin(&args.allow_origin)?;
     std::fs::create_dir_all(&args.root)?;
     restrict_root_permissions(&args.root)?;
+    let scrub = scrub_content_root(&args.root)?;
+    println!(
+        "Content scrub: {} verified, {} quarantined in {}",
+        scrub.verified,
+        scrub.quarantined,
+        args.root.join(".quarantine").display()
+    );
     let allowed_origin: HeaderValue = args.allow_origin.parse()?;
     let state = StoreState {
         network: args.network.protocol(),
@@ -276,6 +283,55 @@ fn persist_content(path: &FilePath, bytes: &[u8]) -> Result<(), StoreError> {
     Ok(())
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ScrubReport {
+    verified: usize,
+    quarantined: usize,
+}
+
+fn scrub_content_root(root: &FilePath) -> Result<ScrubReport, std::io::Error> {
+    let quarantine = root.join(".quarantine");
+    let mut report = ScrubReport::default();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if !file_type.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let valid = hash_bytes(&name)
+            .ok()
+            .and_then(|expected| std::fs::read(&path).ok().map(|bytes| (expected, bytes)))
+            .is_some_and(|(expected, bytes)| {
+                Sha256::digest(&bytes).as_slice() == expected
+                    && ManifestV1::parse_canonical(&bytes).is_ok()
+            });
+        if valid {
+            report.verified += 1;
+            continue;
+        }
+        std::fs::create_dir_all(&quarantine)?;
+        restrict_root_permissions(&quarantine)?;
+        let mut suffix = [0_u8; 8];
+        rand::thread_rng().fill_bytes(&mut suffix);
+        let safe_name = if name.len() <= 128
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+        {
+            name.into_owned()
+        } else {
+            "unsafe-name".to_owned()
+        };
+        let destination = quarantine.join(format!("{safe_name}-{}", hex::encode(suffix)));
+        std::fs::rename(path, destination)?;
+        report.quarantined += 1;
+    }
+    Ok(report)
+}
+
 fn validate_origin(origin: &str) -> Result<(), &'static str> {
     let parsed = reqwest::Url::parse(origin).map_err(|_| "allow-origin must be an exact origin")?;
     let local_http = parsed.scheme() == "http"
@@ -394,6 +450,49 @@ mod tests {
         persist_content(&path, b"first").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"first");
         std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn scrub_quarantines_corrupt_files_without_deleting_them() {
+        let root = std::env::temp_dir().join(format!("ono-scrub-test-{}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let valid_bytes = ManifestV1 {
+            title: "Parity service".into(),
+            summary: "Canonical content".into(),
+            description: String::new(),
+            category: 0,
+            tags: vec![],
+            languages: vec!["en".into()],
+            icon: None,
+            banner: None,
+        }
+        .encode_canonical()
+        .unwrap();
+        let valid = root.join(hex::encode(Sha256::digest(&valid_bytes)));
+        std::fs::write(&valid, &valid_bytes).unwrap();
+        let corrupt = root.join("ab".repeat(32));
+        std::fs::write(&corrupt, b"not canonical content").unwrap();
+        let orphan = root.join("stale.tmp");
+        std::fs::write(&orphan, b"partial write").unwrap();
+        let report = scrub_content_root(&root).unwrap();
+        assert_eq!(
+            report,
+            ScrubReport {
+                verified: 1,
+                quarantined: 2
+            }
+        );
+        assert_eq!(std::fs::read(&valid).unwrap(), valid_bytes);
+        assert!(!corrupt.exists());
+        assert!(!orphan.exists());
+        let quarantine = root.join(".quarantine");
+        assert_eq!(std::fs::read_dir(&quarantine).unwrap().count(), 2);
+        for entry in std::fs::read_dir(&quarantine).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        std::fs::remove_file(valid).unwrap();
+        std::fs::remove_dir(quarantine).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
 }

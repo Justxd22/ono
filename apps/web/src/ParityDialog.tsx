@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@ono/ui';
-import init, { currentSlots } from './ono-wasm/ono_wasm';
+import init, { currentSlots, parseBlock, rankObservations } from './ono-wasm/ono_wasm';
 import vectors from './parity-v1.json';
+import blockVector from './block-parity-v1.json';
 
 interface SlotResult {
   epoch_start?: number;
@@ -28,9 +29,45 @@ export function ParityDialog({ onClose }: { onClose: () => void }) {
             throw new Error(`${vector.network}/${vector.scope} did not match the shared vector`);
           }
         }
+        const observations = parseBlock(
+          blockVector.networkByte,
+          blockVector.height,
+          hexBytes(blockVector.rawBlockHex),
+        ) as unknown[];
+        if (observations.length !== blockVector.expectedObservations)
+          throw new Error('Signed raw-block observation count did not match the shared vector');
+        const board = rankObservations(observations) as Array<{
+          onion_key: ArrayLike<number>;
+          total_burn_sats: bigint;
+          earliest_position: { tx_index: number };
+          latest_position: { tx_index: number };
+          manifest_hash: ArrayLike<number>;
+          ad_key: ArrayLike<number>;
+          contribution_count: number;
+        }>;
+        if (board.length !== blockVector.expectedBoard.length)
+          throw new Error('Signed raw-block ranking length did not match the shared vector');
+        board.forEach((entry, index) => {
+          const expected = blockVector.expectedBoard[index];
+          if (!expected) throw new Error('Signed raw-block ranking has an unexpected row');
+          const comparisons: Array<[string, boolean]> = [
+            ['onion key', hex(entry.onion_key) === expected.onionKeyHex],
+            ['burn total', entry.total_burn_sats === BigInt(expected.totalBurnSats)],
+            ['earliest position', entry.earliest_position.tx_index === expected.earliestTxIndex],
+            ['latest position', entry.latest_position.tx_index === expected.latestTxIndex],
+            ['manifest hash', hex(entry.manifest_hash) === expected.manifestHashHex],
+            ['ad key', hex(entry.ad_key) === expected.adKeyHex],
+            ['contribution count', entry.contribution_count === expected.contributionCount],
+          ];
+          const mismatch = comparisons.find(([, matches]) => !matches);
+          if (mismatch)
+            throw new Error(`Signed raw-block ${mismatch[0]} did not match the native vector`);
+        });
         if (active) {
           setState('passed');
-          setDetail(`${vectors.length} shared native/WASM vectors matched exactly.`);
+          setDetail(
+            `${vectors.length} timing vectors and 1 signed block/ranking vector matched native Rust exactly.`,
+          );
         }
       } catch (cause) {
         if (active) {
@@ -86,4 +123,12 @@ export function ParityDialog({ onClose }: { onClose: () => void }) {
 
 function equalNumbers(left: number[], right: number[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function hexBytes(value: string): Uint8Array {
+  return Uint8Array.from(value.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16));
+}
+
+function hex(value: ArrayLike<number>): string {
+  return Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

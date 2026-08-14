@@ -143,6 +143,29 @@ fn extract_v1_payload(script: &[u8]) -> Option<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BlockParityFixture {
+        network_byte: u8,
+        height: u32,
+        raw_block_hex: String,
+        expected_observations: usize,
+        expected_board: Vec<ExpectedBoard>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ExpectedBoard {
+        onion_key_hex: String,
+        total_burn_sats: u64,
+        earliest_tx_index: u32,
+        latest_tx_index: u32,
+        manifest_hash_hex: String,
+        ad_key_hex: String,
+        contribution_count: u32,
+    }
 
     #[test]
     fn envelope_requires_minimal_single_push() {
@@ -156,5 +179,33 @@ mod tests {
         );
         script.push(0);
         assert!(extract_v1_payload(&script).is_none());
+    }
+
+    #[test]
+    fn shared_signed_block_fixture_parses_and_ranks_natively() {
+        let fixture: BlockParityFixture =
+            serde_json::from_str(include_str!("../../../apps/web/src/block-parity-v1.json"))
+                .unwrap();
+        let network = Network::try_from(fixture.network_byte).unwrap();
+        let raw = hex::decode(fixture.raw_block_hex).unwrap();
+        let observations = parse_block_observations(network, fixture.height, &raw).unwrap();
+        assert_eq!(observations.len(), fixture.expected_observations);
+        let board = crate::rank_observations(&observations).unwrap();
+        assert_eq!(board.len(), fixture.expected_board.len());
+        for (actual, expected) in board.iter().zip(&fixture.expected_board) {
+            assert_eq!(hex::encode(actual.onion_key), expected.onion_key_hex);
+            assert_eq!(actual.total_burn_sats, expected.total_burn_sats);
+            assert_eq!(
+                actual.earliest_position.tx_index,
+                expected.earliest_tx_index
+            );
+            assert_eq!(actual.latest_position.tx_index, expected.latest_tx_index);
+            assert_eq!(
+                hex::encode(actual.manifest_hash),
+                expected.manifest_hash_hex
+            );
+            assert_eq!(hex::encode(actual.ad_key), expected.ad_key_hex);
+            assert_eq!(actual.contribution_count, expected.contribution_count);
+        }
     }
 }

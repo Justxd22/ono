@@ -16,7 +16,7 @@ operational evidence.
 | P0.2   | Complete | —                                                                       |
 | P1.1   | Complete | —                                                                       |
 | P1.2   | Partial  | Expand fuzz/property and golden-vector corpus                           |
-| P1.3   | Partial  | Expand shared parity vectors to full block parsing and ranking          |
+| P1.3   | Complete | —                                                                       |
 | P2.1   | Partial  | Broaden deterministic failure/reorg fixtures                            |
 | P2.2   | Complete | —                                                                       |
 | P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                        |
@@ -59,7 +59,7 @@ Parse raw blocks, bind output value, validate positions, deduplicate, aggregate,
 select creative, and handle checked overflow/reorg snapshots. Acceptance: full protocol
 vectors and fuzz-smoke pass without panics.
 
-### P1.3 WASM worker — partial
+### P1.3 WASM worker — complete
 
 Expose thin bindings, structured clone-safe types, cancellation/generation handling, and
 native/WASM parity runner. Acceptance: byte-identical vector results in supported browsers.

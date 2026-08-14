@@ -32,11 +32,10 @@ pub fn current_slots(network: u8, scope: u8, tip: u32) -> Result<JsValue, JsValu
         .and_then(slots_for_epoch)
         .map(|slots| slots.into_iter().filter(|height| *height <= tip).collect())
         .unwrap_or_default();
-    serde_wasm_bindgen::to_value(&Slots {
+    to_js_value(&Slots {
         epoch_start: start,
         heights,
     })
-    .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 #[wasm_bindgen(js_name = verifyRecord)]
@@ -48,7 +47,7 @@ pub fn current_slots(network: u8, scope: u8, tip: u32) -> Result<JsValue, JsValu
 /// signed, or cannot be serialized across the WASM boundary.
 pub fn verify_record(bytes: &[u8]) -> Result<JsValue, JsValue> {
     let parsed = SignedRecordV1::parse(bytes).map_err(js_error)?;
-    serde_wasm_bindgen::to_value(&parsed).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&parsed)
 }
 
 /// Verifies block integrity and returns all valid ONO observations at a chain height.
@@ -61,8 +60,7 @@ pub fn verify_record(bytes: &[u8]) -> Result<JsValue, JsValue> {
 pub fn parse_block(network: u8, height: u32, bytes: &[u8]) -> Result<JsValue, JsValue> {
     let network = Network::try_from(network).map_err(js_error)?;
     let observations = parse_block_observations(network, height, bytes).map_err(js_error)?;
-    serde_wasm_bindgen::to_value(&observations)
-        .map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&observations)
 }
 
 /// Verifies a contiguous sequence of 80-byte Bitcoin headers after a trusted checkpoint.
@@ -120,7 +118,7 @@ pub fn rank_observation_values(value: JsValue) -> Result<JsValue, JsValue> {
     let observations: Vec<Observation> = serde_wasm_bindgen::from_value(value)
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let board = rank_observations(&observations).map_err(js_error)?;
-    serde_wasm_bindgen::to_value(&board).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&board)
 }
 
 /// Signs and serializes an exact ONO v1 record with a locally held ad key.
@@ -255,8 +253,7 @@ pub fn encode_manifest_value(value: JsValue) -> Result<JsValue, JsValue> {
         .map_err(|error| JsValue::from_str(&error.to_string()))?;
     let bytes = manifest.encode_canonical().map_err(js_error)?;
     let hash = manifest.hash().map_err(js_error)?;
-    serde_wasm_bindgen::to_value(&EncodedManifestValue { bytes, hash })
-        .map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&EncodedManifestValue { bytes, hash })
 }
 
 /// Strictly verifies canonical manifest bytes against an expected SHA-256 commitment.
@@ -271,7 +268,7 @@ pub fn verify_manifest_value(expected_hash: &[u8], bytes: &[u8]) -> Result<JsVal
     if manifest.hash().map_err(js_error)? != expected {
         return Err(JsValue::from_str("manifest hash mismatch"));
     }
-    serde_wasm_bindgen::to_value(&manifest).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&manifest)
 }
 
 /// Creates a canonical service-published delegation document.
@@ -320,7 +317,7 @@ pub fn verify_delegation_value(
     delegation
         .authorizes(&onion_key, &ad_key, height)
         .map_err(js_error)?;
-    serde_wasm_bindgen::to_value(&delegation).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&delegation)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -367,7 +364,7 @@ pub fn select_funding_input_values(value: JsValue, required_sats: u64) -> Result
             script_pubkey_hex: hex::encode(input.witness_utxo.script_pubkey.as_bytes()),
         })
         .collect::<Vec<_>>();
-    serde_wasm_bindgen::to_value(&output).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&output)
 }
 
 #[derive(Serialize)]
@@ -429,7 +426,15 @@ pub fn build_slot_bundle_value(
         replacement_fee,
         cancel_fee,
     };
-    serde_wasm_bindgen::to_value(&value).map_err(|error| JsValue::from_str(&error.to_string()))
+    to_js_value(&value)
+}
+
+fn to_js_value<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    value
+        .serialize(
+            &serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true),
+        )
+        .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 fn funding_input(value: FundingInputValue) -> Result<FundingInput, JsValue> {

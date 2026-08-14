@@ -76,5 +76,7 @@ test('packaged WASM matches the shared native protocol vectors', async ({ page }
   const dialog = page.getByRole('dialog', { name: 'Native/WASM parity' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('PASSED', { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/4 shared native\/WASM vectors matched exactly/)).toBeVisible();
+  await expect(
+    dialog.getByText(/4 timing vectors and 1 signed block\/ranking vector/),
+  ).toBeVisible();
 });

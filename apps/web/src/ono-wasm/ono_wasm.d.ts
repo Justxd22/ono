@@ -87,6 +87,16 @@ export function encodeOnion(onion_key: Uint8Array): string;
 export function encryptAdKeyBundle(ad_secret: Uint8Array, password: string, salt: Uint8Array, nonce: Uint8Array): Uint8Array;
 
 /**
+ * Extracts a wallet-finalized PSBT and revalidates it against the reviewed PSBT.
+ *
+ * # Errors
+ *
+ * Returns a JavaScript error when the signed PSBT is malformed, not finalized, exceeds the
+ * reviewed fee-rate safety limit, or changes any reviewed transaction field.
+ */
+export function extractFinalizedPsbt(reviewed_psbt: Uint8Array, signed_psbt: Uint8Array): Uint8Array;
+
+/**
  * Reads the non-secret Ed25519 public key committed by an encrypted key bundle.
  *
  * # Errors
@@ -185,6 +195,7 @@ export interface InitOutput {
     readonly encodeManifest: (a: any) => [number, number, number];
     readonly encodeOnion: (a: number, b: number) => [number, number, number, number];
     readonly encryptAdKeyBundle: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
+    readonly extractFinalizedPsbt: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly keyBundlePublicKey: (a: number, b: number) => [number, number, number, number];
     readonly parseBlock: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly rankObservations: (a: any) => [number, number, number];

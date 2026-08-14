@@ -4,8 +4,8 @@ use ono_protocol::{
     DelegationV1, EncryptedAdKeyBundleV1, FundingInput, ManifestV1, Network, Observation, RecordV1,
     Scope, SignedRecordV1, SlotBundleFees, build_slot_bundle, decode_onion_v3,
     decrypt_ad_key_bundle, encode_onion_v3, encrypt_ad_key_bundle, epoch_start,
-    parse_block_observations, rank_observations, slots_for_epoch, validate_finalized_transaction,
-    verify_header_segment,
+    extract_finalized_psbt as extract_finalized_psbt_core, parse_block_observations,
+    rank_observations, slots_for_epoch, validate_finalized_transaction, verify_header_segment,
 };
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -418,6 +418,20 @@ pub fn validate_finalized_transaction_value(
     let transaction =
         validate_finalized_transaction(psbt_bytes, raw_transaction).map_err(js_error)?;
     Ok(transaction.compute_txid().to_string())
+}
+
+/// Extracts a wallet-finalized PSBT and revalidates it against the reviewed PSBT.
+///
+/// # Errors
+///
+/// Returns a JavaScript error when the signed PSBT is malformed, not finalized, exceeds the
+/// reviewed fee-rate safety limit, or changes any reviewed transaction field.
+#[wasm_bindgen(js_name = extractFinalizedPsbt)]
+pub fn extract_finalized_psbt(
+    reviewed_psbt: &[u8],
+    signed_psbt: &[u8],
+) -> Result<Vec<u8>, JsValue> {
+    extract_finalized_psbt_core(reviewed_psbt, signed_psbt).map_err(js_error)
 }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {

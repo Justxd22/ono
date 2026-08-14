@@ -502,6 +502,24 @@ h1 span {
   padding: 18px;
   border: 1px solid var(--cyan);
 }
+.wallet-signing {
+  padding: 18px;
+  border: 1px solid var(--violet);
+}
+.wallet-signing legend {
+  padding: 0 8px;
+  color: var(--violet);
+  font: 11px 'IBM Plex Mono';
+}
+.wallet-signing p {
+  color: var(--muted);
+  font: 10px/1.5 'IBM Plex Mono';
+}
+.wallet-role-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
 .bridge-pairing legend {
   padding: 0 8px;
   color: var(--cyan);

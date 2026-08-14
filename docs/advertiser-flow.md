@@ -75,6 +75,12 @@ outputs, ONO bytes/value, locktime, sequences, fee bounds, change/refund scripts
 conflict relationship match the approved bundle. Never trust a wallet success response
 without semantic revalidation.
 
+The browser adapters support current Xverse WBIP `signPsbt`, Leather `signPsbt`, and UniSat
+`signPsbt` contracts. Every request explicitly disables broadcast. Provider-specific results are
+accepted only as bounded PSBT bytes; a raw transaction substituted where a PSBT is expected is
+rejected. Rust/WASM extracts only finalized PSBTs and then applies the same full semantic match as
+the portable file flow.
+
 ## 9. Publish creative
 
 Serve the canonical bytes from the onion content path. Optionally upload to the official

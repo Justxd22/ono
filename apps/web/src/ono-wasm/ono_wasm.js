@@ -220,6 +220,31 @@ export function encryptAdKeyBundle(ad_secret, password, salt, nonce) {
 }
 
 /**
+ * Extracts a wallet-finalized PSBT and revalidates it against the reviewed PSBT.
+ *
+ * # Errors
+ *
+ * Returns a JavaScript error when the signed PSBT is malformed, not finalized, exceeds the
+ * reviewed fee-rate safety limit, or changes any reviewed transaction field.
+ * @param {Uint8Array} reviewed_psbt
+ * @param {Uint8Array} signed_psbt
+ * @returns {Uint8Array}
+ */
+export function extractFinalizedPsbt(reviewed_psbt, signed_psbt) {
+    const ptr0 = passArray8ToWasm0(reviewed_psbt, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(signed_psbt, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.extractFinalizedPsbt(ptr0, len0, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
  * Reads the non-secret Ed25519 public key committed by an encrypted key bundle.
  *
  * # Errors

@@ -89,6 +89,15 @@ their hash and a one-confirmation ONO record committing to that hash. Upload aut
 is a signed challenge by the record's ad key; it prevents arbitrary quota theft but does
 not change protocol validity. Inactive content is retained at least 90 days.
 
+## Browser wallet boundary
+
+Xverse, Leather, and UniSat adapters each implement their provider's `signPsbt` contract
+rather than sharing an assumed response shape. Requests name reviewed input indexes, select
+Signet where supported, and explicitly disable broadcast. Provider responses must decode as
+bounded PSBT bytes. Rust extracts a transaction only when the PSBT contains final input
+scripts/witnesses, then matches every transaction field against the exact reviewed PSBT. The
+portable file path remains available when an extension cannot finalize the input type.
+
 ## Delegation document
 
 Canonical CBOR top-level map:

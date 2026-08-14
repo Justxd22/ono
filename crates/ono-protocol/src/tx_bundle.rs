@@ -181,6 +181,26 @@ pub fn validate_finalized_transaction(
     Ok(transaction)
 }
 
+/// Extracts a finalized wallet PSBT and proves it preserves the reviewed transaction.
+///
+/// # Errors
+///
+/// Returns a malformed error for invalid/unfinalized PSBT bytes or unsafe extraction fees, and
+/// the precise semantic validation error when the wallet changed the reviewed transaction.
+pub fn extract_finalized_psbt(
+    reviewed_psbt: &[u8],
+    signed_psbt: &[u8],
+) -> Result<Vec<u8>, ProtocolError> {
+    let signed =
+        Psbt::deserialize(signed_psbt).map_err(|_| ProtocolError::Malformed("signed PSBT"))?;
+    let transaction = signed
+        .extract_tx()
+        .map_err(|_| ProtocolError::Malformed("signed PSBT is not finalized or fee is unsafe"))?;
+    let raw = bitcoin::consensus::serialize(&transaction);
+    validate_finalized_transaction(reviewed_psbt, &raw)?;
+    Ok(raw)
+}
+
 fn spendable_change(input: u64, burn: u64, fee: u64) -> Result<u64, ProtocolError> {
     let spent = burn.checked_add(fee).ok_or(ProtocolError::Overflow)?;
     let change = input
@@ -345,6 +365,36 @@ mod tests {
         let raw = bitcoin::consensus::serialize(&finalized);
         assert_eq!(
             validate_finalized_transaction(&bundle.primary.serialize(), &raw),
+            Err(ProtocolError::ValueMismatch)
+        );
+    }
+
+    #[test]
+    fn finalized_psbt_extraction_requires_unlocking_data_and_review_match() {
+        let (record, inputs, script) = fixture();
+        let bundle = build_slot_bundle(
+            &record,
+            &inputs,
+            script.clone(),
+            script,
+            SlotBundleFees {
+                primary: 1_000,
+                replacement: 2_000,
+                cancel: 3_000,
+            },
+        )
+        .unwrap();
+        assert!(
+            extract_finalized_psbt(&bundle.primary.serialize(), &bundle.primary.serialize())
+                .is_err()
+        );
+        let mut signed = bundle.primary.clone();
+        signed.inputs[0].final_script_witness = Some(Witness::from_slice(&[&[1_u8][..]]));
+        let raw = extract_finalized_psbt(&bundle.primary.serialize(), &signed.serialize()).unwrap();
+        assert!(validate_finalized_transaction(&bundle.primary.serialize(), &raw).is_ok());
+        signed.unsigned_tx.output[0].value = Amount::from_sat(49_999);
+        assert_eq!(
+            extract_finalized_psbt(&bundle.primary.serialize(), &signed.serialize()),
             Err(ProtocolError::ValueMismatch)
         );
     }

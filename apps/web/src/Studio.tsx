@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Panel } from '@ono/ui';
+import { browserWalletAdapters, type WalletAdapter } from '@ono/wallets';
 import init, {
   adPublicKey,
   buildSlotBundle,
@@ -7,6 +8,7 @@ import init, {
   encodeDelegation,
   encodeManifest,
   encryptAdKeyBundle,
+  extractFinalizedPsbt,
   decryptAdKeyBundle,
   keyBundlePublicKey,
   signRecord,
@@ -68,6 +70,8 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
   const [bridgeSession, setBridgeSession] = useState<BridgeSession>();
   const [bridgeStatus, setBridgeStatus] = useState('Bridge not paired.');
   const [scheduled, setScheduled] = useState<Partial<Record<BundleRole, ScheduleResult>>>({});
+  const [wallets, setWallets] = useState<WalletAdapter[]>([]);
+  const [walletId, setWalletId] = useState('');
 
   useEffect(() => {
     const session = loadBridgeSession();
@@ -97,6 +101,20 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
       })
       .catch(() => setDraftStatus('Draft storage is unavailable in this browser.'));
     return () => clearTimeout(draftTimer.current);
+  }, []);
+
+  async function detectWallets() {
+    const detected: WalletAdapter[] = [];
+    for (const adapter of browserWalletAdapters(window))
+      if (await adapter.detect()) detected.push(adapter);
+    setWallets(detected);
+    setWalletId((current) =>
+      detected.some((item) => item.id === current) ? current : (detected[0]?.id ?? ''),
+    );
+  }
+
+  useEffect(() => {
+    void detectWallets();
   }, []);
 
   function queueDraftSave(currentForm: HTMLFormElement) {
@@ -248,6 +266,46 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
       downloadBytes(`ono-${role}-${txid}.tx`, rawTransaction, 'application/octet-stream');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function signWithWallet(role: BundleRole) {
+    if (!bundle || !form.current) return;
+    const adapter = wallets.find((item) => item.id === walletId);
+    if (!adapter) {
+      setError('Select an installed wallet first');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      wasmReady ??= init();
+      await wasmReady;
+      const signingAddress = String(new FormData(form.current).get('signingAddress') ?? '').trim();
+      if (!signingAddress)
+        throw new Error('Funding signing address is required for wallet routing');
+      const reviewed = new Uint8Array(
+        role === 'primary'
+          ? bundle.primary_psbt
+          : role === 'replacement'
+            ? bundle.replacement_psbt
+            : bundle.cancel_psbt,
+      );
+      const signedPsbt = await adapter.sign({
+        role,
+        psbtV0: reviewed,
+        signingAddress,
+        inputIndexes: [0],
+        network: 'signet',
+      });
+      const rawTransaction = extractFinalizedPsbt(reviewed, signedPsbt);
+      const txid = validateFinalizedTransaction(reviewed, rawTransaction);
+      setFinalized((current) => ({ ...current, [role]: { txid, rawTransaction } }));
+      downloadBytes(`ono-${role}-${txid}.tx`, rawTransaction, 'application/octet-stream');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -406,6 +464,14 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               <input name="txid" required pattern="[0-9a-fA-F]{64}" />
             </label>
             <label>
+              FUNDING SIGNING ADDRESS
+              <input
+                name="signingAddress"
+                required
+                placeholder="Signet address controlling the input"
+              />
+            </label>
+            <label>
               INPUT VOUT
               <input name="vout" required type="number" min="0" />
             </label>
@@ -505,6 +571,41 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
           {bundle && (
             <div className="exports">
               <p className="eyebrow">PORTABLE PSBT V0 EXPORTS</p>
+              <fieldset className="wallet-signing">
+                <legend>OPTIONAL BROWSER WALLET SIGNING</legend>
+                <p>
+                  Wallet broadcast is always disabled. Returned PSBTs are finalized and matched
+                  against the reviewed transaction locally.
+                </p>
+                <div className="key-actions">
+                  <label>
+                    INSTALLED WALLET
+                    <select value={walletId} onChange={(event) => setWalletId(event.target.value)}>
+                      <option value="">NONE DETECTED</option>
+                      {wallets.map((wallet) => (
+                        <option value={wallet.id} key={wallet.id}>
+                          {wallet.id.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button type="button" onClick={() => void detectWallets()}>
+                    REFRESH WALLETS
+                  </Button>
+                </div>
+                <div className="wallet-role-actions">
+                  {(['primary', 'replacement', 'cancel'] as BundleRole[]).map((role) => (
+                    <Button
+                      type="button"
+                      disabled={busy || !walletId}
+                      onClick={() => void signWithWallet(role)}
+                      key={role}
+                    >
+                      SIGN {role.toUpperCase()} · NO BROADCAST
+                    </Button>
+                  ))}
+                </div>
+              </fieldset>
               <Button
                 type="button"
                 onClick={() => downloadPsbt('ono-primary.psbt', bundle.primary_psbt)}
@@ -690,6 +791,7 @@ const draftFieldNames = [
   'scope',
   'burn',
   'txid',
+  'signingAddress',
   'vout',
   'inputSats',
   'inputScript',

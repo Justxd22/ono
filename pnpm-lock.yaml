@@ -32,6 +32,9 @@ importers:
       '@ono/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@ono/wallets':
+        specifier: workspace:*
+        version: link:../../packages/wallets
       dexie:
         specifier: 4.4.4
         version: 4.4.4

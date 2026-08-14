@@ -3,10 +3,10 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use clap::Args;
-use ono_protocol::{DelegationV1, ManifestV1, decode_onion_v3};
+use ono_protocol::{DelegationV1, ManifestV1, decode_onion_v3, validate_finalized_transaction};
 use rand::RngCore;
 use reqwest::Client;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -79,6 +79,7 @@ struct RpcResponse {
 #[derive(Deserialize)]
 struct ScheduleParams {
     role: String,
+    reviewed_psbt_hex: String,
     raw_tx_hex: String,
     trigger_height: u32,
 }
@@ -169,9 +170,13 @@ async fn pair(
     if hash(request.code.as_bytes()) != state.pairing_hash {
         return Err((StatusCode::UNAUTHORIZED, "invalid pairing code".into()));
     }
+    let mut auth = state.auth.lock().map_err(internal)?;
+    if auth.is_some() {
+        return Err((StatusCode::CONFLICT, "pairing code was already used".into()));
+    }
     let capability = random_hex(32);
     let csrf = random_hex(32);
-    *state.auth.lock().map_err(internal)? = Some(Auth {
+    *auth = Some(Auth {
         capability_hash: hash(capability.as_bytes()),
         csrf_hash: hash(csrf.as_bytes()),
     });
@@ -303,6 +308,10 @@ fn schedule(
     if raw.is_empty() || raw.len() > 400_000 {
         return Err((StatusCode::BAD_REQUEST, "invalid transaction size".into()));
     }
+    let reviewed_psbt = hex::decode(&request.reviewed_psbt_hex).map_err(bad_request)?;
+    if reviewed_psbt.is_empty() || reviewed_psbt.len() > 400_000 {
+        return Err((StatusCode::BAD_REQUEST, "invalid reviewed PSBT size".into()));
+    }
     let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&raw)
         .map_err(|_| (StatusCode::BAD_REQUEST, "malformed transaction".into()))?;
     if transaction
@@ -312,12 +321,43 @@ fn schedule(
     {
         return Err((StatusCode::BAD_REQUEST, "transaction is not signed".into()));
     }
-    let txid = transaction.compute_txid().to_string();
+    let txid = validate_finalized_transaction(&reviewed_psbt, &raw)
+        .map_err(bad_request)?
+        .compute_txid()
+        .to_string();
     let connection = Connection::open(&state.database).map_err(internal)?;
+    let raw_tx_hex = request.raw_tx_hex.to_lowercase();
+    let existing = connection
+        .query_row(
+            "SELECT id, role, raw_tx_hex, trigger_height FROM schedules WHERE txid=?1",
+            [&txid],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, u32>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(internal)?;
+    if let Some((id, role, stored_raw, trigger_height)) = existing {
+        if role == request.role
+            && stored_raw == raw_tx_hex
+            && trigger_height == request.trigger_height
+        {
+            return Ok(serde_json::json!({ "id": id, "txid": txid, "existing": true }));
+        }
+        return Err((
+            StatusCode::CONFLICT,
+            "transaction is already scheduled differently".into(),
+        ));
+    }
     connection
         .execute(
             "INSERT INTO schedules(role, txid, raw_tx_hex, trigger_height, state) VALUES(?1,?2,?3,?4,'scheduled')",
-            params![request.role, txid, request.raw_tx_hex.to_lowercase(), request.trigger_height],
+            params![request.role, txid, raw_tx_hex, request.trigger_height],
         )
         .map_err(internal)?;
     Ok(serde_json::json!({ "id": connection.last_insert_rowid(), "txid": txid }))
@@ -529,7 +569,8 @@ fn initialize_database(path: &Path) -> Result<(), rusqlite::Error> {
            id INTEGER PRIMARY KEY, role TEXT NOT NULL, txid TEXT NOT NULL,
            raw_tx_hex TEXT NOT NULL, trigger_height INTEGER NOT NULL,
            state TEXT NOT NULL, last_error TEXT
-         );",
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS schedules_txid_unique ON schedules(txid);",
     )
 }
 
@@ -544,14 +585,22 @@ fn restrict_database_permissions(_: &Path) -> std::io::Result<()> {
 }
 
 fn validate_origin(origin: &str) -> Result<(), &'static str> {
-    if origin.starts_with("http://127.0.0.1:")
-        || origin.starts_with("http://localhost:")
-        || origin.starts_with("https://")
+    let parsed = reqwest::Url::parse(origin)
+        .map_err(|_| "allow-origin must be an exact HTTP loopback or HTTPS origin")?;
+    let is_loopback_http =
+        parsed.scheme() == "http" && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
+    let is_https = parsed.scheme() == "https";
+    if (!is_loopback_http && !is_https)
+        || parsed.port().is_none() && is_loopback_http
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
     {
-        Ok(())
-    } else {
-        Err("allow-origin must be an exact HTTP loopback or HTTPS origin")
+        return Err("allow-origin must be an exact HTTP loopback or HTTPS origin");
     }
+    Ok(())
 }
 fn validate_tor_proxy(proxy: &str) -> Result<(), &'static str> {
     let authority = proxy
@@ -626,5 +675,14 @@ mod tests {
         assert!(validate_tor_proxy("socks5://127.0.0.1:9050").is_err());
         assert!(validate_tor_proxy("socks5h://example.com:9050").is_err());
         assert!(validate_tor_proxy("socks5h://127.0.0.1:0").is_err());
+    }
+
+    #[test]
+    fn browser_origin_must_be_exact() {
+        assert!(validate_origin("http://127.0.0.1:5173").is_ok());
+        assert!(validate_origin("https://ono.example").is_ok());
+        assert!(validate_origin("http://127.0.0.1:5173/path").is_err());
+        assert!(validate_origin("https://ono.example/path").is_err());
+        assert!(validate_origin("http://example.com:5173").is_err());
     }
 }

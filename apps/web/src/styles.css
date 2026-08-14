@@ -479,6 +479,34 @@ h1 span {
   padding: 18px;
   border: 1px solid var(--violet);
 }
+.bridge-pairing {
+  margin-top: 20px;
+  padding: 18px;
+  border: 1px solid var(--cyan);
+}
+.bridge-pairing legend {
+  padding: 0 8px;
+  color: var(--cyan);
+  font: 11px 'IBM Plex Mono';
+}
+.bridge-pairing p,
+.bridge-pairing small,
+.draft-status small {
+  display: block;
+  color: var(--muted);
+  font: 10px/1.5 'IBM Plex Mono';
+  overflow-wrap: anywhere;
+}
+.draft-status {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+.draft-status .ono-button {
+  width: auto;
+  margin: 0;
+}
 .key-custody legend {
   padding: 0 8px;
   color: var(--violet);

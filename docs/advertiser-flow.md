@@ -83,11 +83,11 @@ to mirror content does not invalidate the burn.
 ## 10. Broadcast or schedule
 
 Manual mode gives exact height-triggered instructions and signed raw transactions. Bridge
-mode schedules primary when the verified tip reaches `epoch_start`, replacement if primary
-is absent at the second-slot opportunity, and cancel after the slot window if neither ad
-transaction confirmed. Before every broadcast it refreshes chain state, checks for any
-conflict confirmation, and revalidates bytes. It stops permanently for that bundle when a
-conflicting transaction confirms.
+mode schedules primary at `epoch_start`, replacement at `epoch_start + 1`, and the
+locktime-valid cancel at `epoch_start + 2`. Before every broadcast it refreshes chain state
+and checks for a conflict confirmation. Because all three spend the same inputs, a confirmed
+member halts the rest; mempool replacement remains subject to node policy. Both the reviewed
+PSBT and signed transaction are independently matched by the bridge before persistence.
 
 ## 11. Monitor
 

@@ -120,8 +120,9 @@ type, and anti-CSRF nonce. Methods are allowlisted:
 - `events.tail` with redacted structured events.
 
 It never exposes arbitrary HTTP proxying, filesystem paths, shell execution, wallet RPC,
-private keys, or arbitrary Bitcoin Core methods. Scheduled inputs are fully signed raw
-transactions whose txids and semantics are revalidated before persistence and broadcast.
+private keys, or arbitrary Bitcoin Core methods. `bundle.schedule` accepts the reviewed PSBT
+and its fully signed raw transaction. The bridge independently revalidates every field before
+persistence; an identical retry returns the existing schedule.
 
 ## Runtime configuration and registries
 

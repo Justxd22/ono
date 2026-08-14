@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Panel } from '@ono/ui';
 import init, {
   adPublicKey,
@@ -12,6 +12,15 @@ import init, {
   signRecord,
   validateFinalizedTransaction,
 } from './ono-wasm/ono_wasm';
+import {
+  bridgeRpc,
+  clearBridgeSession,
+  loadBridgeSession,
+  pairBridge,
+  saveBridgeSession,
+  type BridgeSession,
+} from './bridgeClient';
+import { clearAdvertiserDraft, loadAdvertiserDraft, saveAdvertiserDraft } from './db';
 
 type Scope = 'hourly' | 'daily' | 'weekly' | 'monthly';
 type Epochs = Record<Scope, number>;
@@ -25,12 +34,24 @@ interface BundleResult {
   primary_fee: bigint;
   replacement_fee: bigint;
   cancel_fee: bigint;
+  epoch: number;
+}
+interface FinalizedTransaction {
+  txid: string;
+  rawTransaction: Uint8Array;
+}
+interface ScheduleResult {
+  id: number;
+  txid: string;
+  existing?: boolean;
 }
 
 const scopeBytes: Record<Scope, number> = { hourly: 0, daily: 1, weekly: 2, monthly: 3 };
 let wasmReady: Promise<unknown> | undefined;
 
 export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
+  const form = useRef<HTMLFormElement | null>(null);
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const secret = useRef<Uint8Array | undefined>(undefined);
   const [burn, setBurn] = useState('');
   const [scope, setScope] = useState<Scope>('hourly');
@@ -38,9 +59,56 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [bundle, setBundle] = useState<BundleResult>();
-  const [finalized, setFinalized] = useState<Partial<Record<BundleRole, string>>>({});
+  const [finalized, setFinalized] = useState<Partial<Record<BundleRole, FinalizedTransaction>>>({});
   const [backupPassword, setBackupPassword] = useState('');
   const [keyStatus, setKeyStatus] = useState('A new session key will be generated locally.');
+  const [draftStatus, setDraftStatus] = useState('Loading local draft…');
+  const [bridgeUrl, setBridgeUrl] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
+  const [bridgeSession, setBridgeSession] = useState<BridgeSession>();
+  const [bridgeStatus, setBridgeStatus] = useState('Bridge not paired.');
+  const [scheduled, setScheduled] = useState<Partial<Record<BundleRole, ScheduleResult>>>({});
+
+  useEffect(() => {
+    const session = loadBridgeSession();
+    if (session) {
+      setBridgeSession(session);
+      setBridgeUrl(session.baseUrl);
+      setBridgeStatus('Paired for this browser tab.');
+    }
+    void loadAdvertiserDraft()
+      .then((draft) => {
+        if (!draft || !form.current) {
+          setDraftStatus('Public draft autosave is ready.');
+          return;
+        }
+        for (const [name, value] of Object.entries(draft.fields)) {
+          const control = form.current.elements.namedItem(name);
+          if (
+            control instanceof HTMLInputElement ||
+            control instanceof HTMLTextAreaElement ||
+            control instanceof HTMLSelectElement
+          )
+            control.value = value;
+        }
+        if (isScope(draft.fields.scope)) setScope(draft.fields.scope);
+        setBurn(draft.fields.burn ?? '');
+        setDraftStatus(`Restored local draft saved ${new Date(draft.savedAt).toLocaleString()}.`);
+      })
+      .catch(() => setDraftStatus('Draft storage is unavailable in this browser.'));
+    return () => clearTimeout(draftTimer.current);
+  }, []);
+
+  function queueDraftSave(currentForm: HTMLFormElement) {
+    clearTimeout(draftTimer.current);
+    const data = new FormData(currentForm);
+    const fields = Object.fromEntries(
+      draftFieldNames.map((name) => [name, String(data.get(name) ?? '')]),
+    );
+    draftTimer.current = setTimeout(() => {
+      void saveAdvertiserDraft(fields).then(() => setDraftStatus('Public draft saved locally.'));
+    }, 350);
+  }
 
   async function construct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -98,8 +166,9 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
         BigInt(required(data, 'replacementFee')),
         BigInt(required(data, 'cancelFee')),
       ) as BundleResult;
-      setBundle(result);
+      setBundle({ ...result, epoch });
       setFinalized({});
+      setScheduled({});
       downloadBytes('ono-manifest.cbor', new Uint8Array(manifest.bytes), 'application/cbor');
       downloadBytes('delegation.cbor', delegation, 'application/cbor');
     } catch (cause) {
@@ -175,10 +244,67 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
             : bundle.cancel_psbt,
       );
       const txid = validateFinalizedTransaction(reviewedPsbt, rawTransaction);
-      setFinalized((current) => ({ ...current, [role]: txid }));
+      setFinalized((current) => ({ ...current, [role]: { txid, rawTransaction } }));
       downloadBytes(`ono-${role}-${txid}.tx`, rawTransaction, 'application/octet-stream');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  async function pairLocalBridge() {
+    setBusy(true);
+    setError('');
+    try {
+      const session = await pairBridge(bridgeUrl, pairingCode);
+      saveBridgeSession(session);
+      setBridgeSession(session);
+      setBridgeUrl(session.baseUrl);
+      setPairingCode('');
+      setBridgeStatus('Paired for this browser tab. Capability remains in session storage.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function scheduleBundle() {
+    if (
+      !bridgeSession ||
+      !bundle ||
+      !finalized.primary ||
+      !finalized.replacement ||
+      !finalized.cancel
+    )
+      return;
+    setBusy(true);
+    setError('');
+    try {
+      const roles: BundleRole[] = ['primary', 'replacement', 'cancel'];
+      const results: Partial<Record<BundleRole, ScheduleResult>> = {};
+      for (const [offset, role] of roles.entries()) {
+        const transaction = finalized[role]!;
+        const reviewedPsbt =
+          role === 'primary'
+            ? bundle.primary_psbt
+            : role === 'replacement'
+              ? bundle.replacement_psbt
+              : bundle.cancel_psbt;
+        results[role] = await bridgeRpc<ScheduleResult>(bridgeSession, 'bundle.schedule', {
+          role,
+          reviewed_psbt_hex: bytesHex(new Uint8Array(reviewedPsbt)),
+          raw_tx_hex: bytesHex(transaction.rawTransaction),
+          trigger_height: bundle.epoch + offset,
+        });
+      }
+      setScheduled(results);
+      setBridgeStatus(
+        'All three verified transactions are scheduled. The bridge monitors shared inputs.',
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -192,7 +318,12 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
           onion identity secret.
         </p>
       </div>
-      <form className="studio-grid" onSubmit={construct}>
+      <form
+        ref={form}
+        className="studio-grid"
+        onSubmit={construct}
+        onInput={(event) => queueDraftSave(event.currentTarget)}
+      >
         <ol className="steps">
           <li className="current">
             01 <span>Advertisement</span>
@@ -248,7 +379,11 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
             </label>
             <label>
               SCOPE
-              <select value={scope} onChange={(event) => setScope(event.target.value as Scope)}>
+              <select
+                name="scope"
+                value={scope}
+                onChange={(event) => setScope(event.target.value as Scope)}
+              >
                 <option value="hourly">Hourly · 6 blocks</option>
                 <option value="daily">Daily · 144 blocks</option>
                 <option value="weekly">Weekly · 1,008 blocks</option>
@@ -259,6 +394,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               EXACT BURN IN SATS
               <input
                 required
+                name="burn"
                 inputMode="numeric"
                 value={burn}
                 onChange={(event) => setBurn(event.target.value.replace(/\D/g, ''))}
@@ -301,6 +437,19 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               CANCEL FEE SATS
               <input name="cancelFee" required defaultValue="3000" inputMode="numeric" />
             </label>
+          </div>
+          <div className="draft-status">
+            <small>{draftStatus} Passwords and signing keys are never included.</small>
+            <Button
+              type="button"
+              onClick={() =>
+                void clearAdvertiserDraft().then(() =>
+                  setDraftStatus('Local public draft cleared.'),
+                )
+              }
+            >
+              CLEAR LOCAL DRAFT
+            </Button>
           </div>
           <div className="warning">
             The cancel is mitigation, not a guarantee. A miner may confirm the burn after broadcast.
@@ -362,7 +511,11 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               >
                 PRIMARY · {bundle.primary_fee.toLocaleString()} SAT FEE
               </Button>
-              <FinalizedImport role="primary" txid={finalized.primary} onImport={importFinalized} />
+              <FinalizedImport
+                role="primary"
+                txid={finalized.primary?.txid}
+                onImport={importFinalized}
+              />
               <Button
                 type="button"
                 onClick={() => downloadPsbt('ono-replacement.psbt', bundle.replacement_psbt)}
@@ -371,7 +524,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               </Button>
               <FinalizedImport
                 role="replacement"
-                txid={finalized.replacement}
+                txid={finalized.replacement?.txid}
                 onImport={importFinalized}
               />
               <Button
@@ -380,12 +533,79 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
               >
                 POST-WINDOW CANCEL · {bundle.cancel_fee.toLocaleString()} SAT FEE
               </Button>
-              <FinalizedImport role="cancel" txid={finalized.cancel} onImport={importFinalized} />
+              <FinalizedImport
+                role="cancel"
+                txid={finalized.cancel?.txid}
+                onImport={importFinalized}
+              />
               <div className="warning">
                 Imported transactions are accepted only when Rust verifies that every input, output,
                 locktime, sequence, burn, refund, and fee matches the PSBT you reviewed. ONO does
                 not broadcast automatically.
               </div>
+              <fieldset className="bridge-pairing">
+                <legend>OPTIONAL LOCAL BROADCAST BRIDGE</legend>
+                <p>{bridgeStatus}</p>
+                <label>
+                  LOOPBACK BRIDGE URL
+                  <input
+                    value={bridgeUrl}
+                    onChange={(event) => setBridgeUrl(event.target.value)}
+                    placeholder="http://127.0.0.1:49152"
+                  />
+                </label>
+                {!bridgeSession && (
+                  <label>
+                    ONE-TIME PAIRING CODE
+                    <input
+                      value={pairingCode}
+                      onChange={(event) => setPairingCode(event.target.value.toLowerCase())}
+                      autoComplete="off"
+                    />
+                  </label>
+                )}
+                <div className="key-actions">
+                  {!bridgeSession ? (
+                    <Button type="button" disabled={busy} onClick={() => void pairLocalBridge()}>
+                      PAIR BRIDGE
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        clearBridgeSession();
+                        setBridgeSession(undefined);
+                        setScheduled({});
+                        setBridgeStatus('Bridge session removed from this tab.');
+                      }}
+                    >
+                      FORGET BRIDGE
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={
+                      busy ||
+                      !bridgeSession ||
+                      !finalized.primary ||
+                      !finalized.replacement ||
+                      !finalized.cancel
+                    }
+                    onClick={() => void scheduleBundle()}
+                  >
+                    SCHEDULE VERIFIED BUNDLE
+                  </Button>
+                </div>
+                {Object.entries(scheduled).map(([role, value]) => (
+                  <small key={role}>
+                    {role.toUpperCase()} · SCHEDULE #{value.id} · {value.txid}
+                  </small>
+                ))}
+                <small>
+                  Primary targets epoch start, replacement one block later, and the refund cancel at
+                  its epoch +2 locktime. Scheduling is idempotent.
+                </small>
+              </fieldset>
             </div>
           )}
         </Panel>
@@ -453,6 +673,32 @@ function shortKey(value: Uint8Array): string {
   const hex = [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}…${hex.slice(-8)}`;
 }
+function bytesHex(value: Uint8Array): string {
+  return [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+function isScope(value: string | undefined): value is Scope {
+  return value !== undefined && ['hourly', 'daily', 'weekly', 'monthly'].includes(value);
+}
+const draftFieldNames = [
+  'onion',
+  'title',
+  'summary',
+  'description',
+  'category',
+  'languages',
+  'tags',
+  'scope',
+  'burn',
+  'txid',
+  'vout',
+  'inputSats',
+  'inputScript',
+  'changeScript',
+  'refundScript',
+  'primaryFee',
+  'replacementFee',
+  'cancelFee',
+];
 function downloadPsbt(name: string, bytes: number[]) {
   downloadBytes(name, new Uint8Array(bytes), 'application/octet-stream');
 }

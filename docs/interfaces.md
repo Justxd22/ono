@@ -126,12 +126,25 @@ persistence; an identical retry returns the existing schedule.
 
 ## Runtime configuration and registries
 
-The static application loads same-origin `/ono-runtime.json`, containing network,
-feature gates, official endpoints, and public signing-key IDs. Production builds reject
-mainnet activation overrides. Optional registry and safety-list documents are canonical
-JSON with sequence, issued/expiry times, payload, and detached Minisign signature. Clients
-reject rollback, expiry, unknown keys, and invalid signatures. User-pinned endpoints are
-kept separate and never represented as official.
+The static application loads same-origin `/ono-runtime.json`, containing network, feature
+gates, bootstrap endpoints, and public signing-key IDs. Public keys themselves are pinned in
+release source; mutable runtime configuration can only select known IDs. Production builds
+reject mainnet activation overrides.
+
+Optional endpoint and safety references contain `documentUrl`, `signatureUrl`, and `keyIds`.
+The referenced canonical JSON has exactly `{v, kind, sequence, issuedAt, expiresAt, payload}`;
+times are Unix seconds and all numbers are safe non-negative integers. Object keys are sorted
+recursively with no insignificant whitespace before signing. Detached signatures use modern
+Minisign `ED` packets: Ed25519 over BLAKE2b-512 of the canonical bytes, plus verification of
+the trusted-comment signature. Legacy `Ed` data signatures are rejected. Clients enforce
+HTTPS/same-origin transport, byte limits, expiry, a five-minute future-time tolerance, known
+key IDs, and the highest accepted sequence persisted in IndexedDB. A configured registry
+failure freezes the board; it never silently falls back to bootstrap endpoints.
+
+Endpoint payloads contain two to eight typed Bitcoin sources and up to eight content stores.
+IDs are unique lowercase tokens and URLs are HTTPS or same-origin without credentials or
+fragments. User-pinned endpoints are kept separate and never represented as official.
 
 Safety entries identify onion public key or manifest hash, severity, reason code, short
-plain-text note, and expiry. They can warn/collapse only; the raw proof and rank remain.
+plain-text note, and expiry. Exactly one lowercase 32-byte target is required and expired
+entries are ignored. They can warn/collapse creative only; the raw proof and rank remain.

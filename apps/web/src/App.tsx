@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Button, Panel, StatusDot } from '@ono/ui';
-import { boardForScope, useScanner, type BoardEntry } from './useScanner';
+import { boardForScope, useScanner, type BoardEntry, type SafetyEntry } from './useScanner';
 import { Studio } from './Studio';
 import { ProofDialog } from './ProofDialog';
 
@@ -27,7 +27,9 @@ export function App() {
         : scanner.previous;
   const scopeKey = scopeKeys[scope];
   const board = useMemo(() => (live ? boardForScope(live, scopeKey) : []), [live, scopeKey]);
-  const rows = board.map((entry) => presentEntry(entry, live?.snapshot.tip.height ?? 0));
+  const rows = board.map((entry) =>
+    presentEntry(entry, live?.snapshot.tip.height ?? 0, live?.safetyEntries ?? []),
+  );
   const epoch = live?.snapshot.epochs[scopeKey];
 
   return (
@@ -194,6 +196,7 @@ export function App() {
                   </div>
                   <div className="evidence">
                     <span className={`badge ${row.status.toLowerCase()}`}>{row.status}</span>
+                    {row.safety.length > 0 && <small>SAFETY LIST WARNING</small>}
                     <small>{row.confirmations} CONFIRMATIONS</small>
                   </div>
                   <button
@@ -224,7 +227,13 @@ export function App() {
           entry={selected}
           tip={live.snapshot.tip.height}
           stores={live.contentStores}
-          allowCreative={!privacy}
+          allowCreative={
+            !privacy &&
+            !safetyForEntry(selected, live.safetyEntries).some(
+              (item) => item.severity === 'critical',
+            )
+          }
+          safety={safetyForEntry(selected, live.safetyEntries)}
           onClose={() => setSelected(undefined)}
         />
       )}
@@ -237,7 +246,7 @@ export function App() {
   );
 }
 
-function presentEntry(entry: BoardEntry, tip: number) {
+function presentEntry(entry: BoardEntry, tip: number, safetyEntries: SafetyEntry[]) {
   const fullKey = entry.onion_key.map((byte) => byte.toString(16).padStart(2, '0')).join('');
   const confirmations = Math.max(1, tip - entry.latest_position.height + 1);
   return {
@@ -245,5 +254,16 @@ function presentEntry(entry: BoardEntry, tip: number) {
     burn: entry.total_burn_sats,
     confirmations,
     status: confirmations >= 6 ? 'FINAL' : 'PROVISIONAL',
+    safety: safetyForEntry(entry, safetyEntries),
   };
+}
+
+function safetyForEntry(entry: BoardEntry, safetyEntries: SafetyEntry[]): SafetyEntry[] {
+  const onionKey = entry.onion_key.map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const manifestHash = entry.manifest_hash
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+  return safetyEntries.filter(
+    (item) => item.onionKey === onionKey || item.manifestHash === manifestHash,
+  );
 }

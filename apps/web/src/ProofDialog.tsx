@@ -8,6 +8,7 @@ import {
 import init, { encodeOnion, verifyDelegation, verifyManifest } from './ono-wasm/ono_wasm';
 import { bridgeRpc, loadBridgeSession, type BridgeSession } from './bridgeClient';
 import type { BoardEntry } from './useScanner';
+import type { SafetyEntry } from './useScanner';
 
 let wasmReady: Promise<unknown> | undefined;
 
@@ -17,12 +18,14 @@ export function ProofDialog({
   stores,
   allowCreative,
   onClose,
+  safety,
 }: {
   entry: BoardEntry;
   tip: number;
   stores: Array<{ id: string; url: string }>;
   allowCreative: boolean;
   onClose: () => void;
+  safety: SafetyEntry[];
 }) {
   const [manifest, setManifest] = useState<ManifestValue>();
   const [contentState, setContentState] = useState<
@@ -178,6 +181,20 @@ export function ProofDialog({
             detail={ownershipDetail}
           />
         </div>
+        {safety.map((item) => (
+          <div
+            className="warning"
+            role="alert"
+            key={`${item.reasonCode}:${item.onionKey ?? item.manifestHash}`}
+          >
+            <strong>
+              {item.severity.toUpperCase()} SAFETY LIST · {item.reasonCode}
+            </strong>{' '}
+            — {item.note}
+            <br />
+            This policy warning does not remove or alter the blockchain proof or ranking.
+          </div>
+        ))}
         <div className="proof-actions">
           {!creativeAllowed && (
             <Button onClick={() => setCreativeAllowed(true)}>REVEAL HASH-VERIFIED CREATIVE</Button>

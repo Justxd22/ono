@@ -24,6 +24,13 @@ registry keys, feature gates, and build identity. Cache it briefly; cache hash-a
 assets immutably. Mainnet activation constants are compiled into protocol code and cannot
 be overridden here.
 
+Registry public keys and offline recovery keys must be added to `apps/web/src/policyKeys.ts`
+in a reviewed release; runtime `keyIds` can only select from that compiled set. Sign the exact
+canonical JSON bytes using current prehashed Minisign (algorithm `ED`) and publish the detached
+`.minisig` separately. Never publish a legacy `Ed` policy signature. Increase `sequence` for
+every change, keep validity windows short enough for incident response, overlap key rotations,
+and test recovery signatures before deployment.
+
 The advertiser mainnet creator flag defaults false. It may become true only in a signed
 release after both security-review and Signet-soak evidence are linked from the release
 notes. Observation may remain enabled at activation even if creation is disabled.

@@ -84,8 +84,9 @@ requests consistently to reduce rank-interest leakage. No automatic onion fetche
 
 ### Signed policy and releases
 
-- Registry/safety documents have sequence, expiry, signature, rollback protection, and
-  offline recovery keys. Safety policy only warns/collapses.
+- Registry/safety documents use prehashed Minisign with compiled key pins, sequence, expiry,
+  trusted-comment verification, rollback protection, and offline recovery keys. Safety policy
+  only warns/collapses; registry failure freezes rather than silently falling back.
 - Release artifacts include SBOM and checksums, Minisign signatures, and cosign provenance.
   Protect CI permissions, pin third-party actions by commit, and use reproducible builds.
 

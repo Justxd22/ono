@@ -9,7 +9,14 @@ import {
   type ScanSnapshot,
   type HeaderCheckpoint,
 } from '@ono/source-adapters';
-import { loadCachedSnapshot, saveCachedSnapshot } from './db';
+import {
+  acceptPolicySequence,
+  loadCachedSnapshot,
+  loadPolicySequence,
+  saveCachedSnapshot,
+} from './db';
+import { fetchVerifiedPolicy } from './signedPolicy';
+import { selectPolicyKeys } from './policyKeys';
 
 export interface BoardEntry {
   onion_key: number[];
@@ -28,12 +35,35 @@ interface RuntimeConfig {
   build: string;
   sources: Array<{ id: string; kind: 'esplora' | 'core-rpc' | 'ono-gateway'; url: string }>;
   contentStores: Array<{ id: string; url: string }>;
+  endpointRegistry?: PolicyReference;
+  safetyRegistry?: PolicyReference;
   headerCheckpoint?: {
     height: number;
     headerHex: string;
     epochBoundaryHeight: number;
     epochBoundaryHeaderHex: string;
   };
+}
+
+interface PolicyReference {
+  documentUrl: string;
+  signatureUrl: string;
+  keyIds: string[];
+}
+interface EndpointPolicy {
+  sources: RuntimeConfig['sources'];
+  contentStores: RuntimeConfig['contentStores'];
+}
+export interface SafetyEntry {
+  onionKey?: string;
+  manifestHash?: string;
+  severity: 'warning' | 'critical';
+  reasonCode: string;
+  note: string;
+  expiresAt: number;
+}
+interface SafetyPolicy {
+  entries: SafetyEntry[];
 }
 
 export type ScannerState =
@@ -48,6 +78,7 @@ export type ScannerState =
       boards: Record<string, BoardEntry[]>;
       observations: number;
       contentStores: Array<{ id: string; url: string }>;
+      safetyEntries: SafetyEntry[];
       chainTransition?: 'reorg';
     }
   | { status: 'frozen'; error: string; previous?: Extract<ScannerState, { status: 'ready' }> };
@@ -78,6 +109,26 @@ export function useScanner(): ScannerState {
         ) {
           throw new Error('Runtime configuration violates ONO source/privacy requirements');
         }
+        const endpointPolicy = config.endpointRegistry
+          ? await loadPolicy(
+              'endpoints',
+              config.endpointRegistry,
+              validateEndpointPolicy,
+              controller.signal,
+            )
+          : undefined;
+        const selectedSources = endpointPolicy?.sources ?? config.sources;
+        const selectedStores = endpointPolicy?.contentStores ?? config.contentStores ?? [];
+        validateEndpoints(selectedSources, selectedStores);
+        const safetyPolicy = config.safetyRegistry
+          ? await loadPolicy(
+              'safety',
+              config.safetyRegistry,
+              validateSafetyPolicy,
+              controller.signal,
+            )
+          : undefined;
+        const safetyEntries = validateSafetyEntries(safetyPolicy?.entries ?? []);
         const cached = await loadCachedSnapshot(config.network);
         if (cached) {
           lastReady.current = {
@@ -85,7 +136,8 @@ export function useScanner(): ScannerState {
             snapshot: cached.snapshot,
             boards: cached.boards,
             observations: cached.observations,
-            contentStores: config.contentStores ?? [],
+            contentStores: selectedStores,
+            safetyEntries,
           };
         }
         setState({
@@ -93,7 +145,7 @@ export function useScanner(): ScannerState {
           phase: 'Establishing Bitcoin source quorum',
           ...(lastReady.current ? { previous: lastReady.current } : {}),
         });
-        const sources = config.sources.map(({ id, kind, url }) => {
+        const sources = selectedSources.map(({ id, kind, url }) => {
           if (kind === 'core-rpc') return new CoreJsonRpcSource(id, url);
           if (kind === 'ono-gateway') return new OnoGatewaySource(id, url, config.network);
           return new EsploraBitcoinSource(id, url);
@@ -134,7 +186,8 @@ export function useScanner(): ScannerState {
           status: 'ready',
           snapshot,
           ...parsed,
-          contentStores: config.contentStores ?? [],
+          contentStores: selectedStores,
+          safetyEntries,
           ...(reorg ? { chainTransition: 'reorg' as const } : {}),
         };
         lastReady.current = ready;
@@ -211,4 +264,91 @@ export function boardForScope(
   scope: OnoScope,
 ): BoardEntry[] {
   return state.boards[`${scope}:${state.snapshot.epochs[scope]}`] ?? [];
+}
+
+async function loadPolicy<T>(
+  kind: 'endpoints' | 'safety',
+  reference: PolicyReference,
+  validate: (payload: unknown) => T,
+  signal: AbortSignal,
+): Promise<T> {
+  const minimum = await loadPolicySequence(kind);
+  const verified = await fetchVerifiedPolicy<unknown>(
+    reference.documentUrl,
+    reference.signatureUrl,
+    selectPolicyKeys(reference.keyIds),
+    kind,
+    minimum,
+    signal,
+  );
+  const payload = validate(verified.document.payload);
+  await acceptPolicySequence(kind, verified.document.sequence);
+  return payload;
+}
+
+function validateEndpointPolicy(value: unknown): EndpointPolicy {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Malformed endpoint policy payload');
+  const payload = value as Partial<EndpointPolicy>;
+  validateEndpoints(payload.sources ?? [], payload.contentStores ?? []);
+  return { sources: payload.sources!, contentStores: payload.contentStores! };
+}
+
+function validateEndpoints(
+  sources: RuntimeConfig['sources'],
+  stores: RuntimeConfig['contentStores'],
+): void {
+  if (!Array.isArray(sources) || sources.length < 2 || sources.length > 8)
+    throw new Error('Endpoint policy requires two to eight Bitcoin sources');
+  if (!Array.isArray(stores) || stores.length > 8)
+    throw new Error('Endpoint policy has too many content stores');
+  const ids = [...sources, ...stores].map((item) => item?.id);
+  if (
+    ids.some((id) => typeof id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(id)) ||
+    new Set(ids).size !== ids.length
+  )
+    throw new Error('Endpoint policy IDs must be unique lowercase tokens');
+  for (const source of sources) {
+    if (!['esplora', 'core-rpc', 'ono-gateway'].includes(source.kind))
+      throw new Error('Endpoint policy contains an unsupported source kind');
+    validateServiceUrl(source.url);
+  }
+  for (const store of stores) validateServiceUrl(store.url);
+}
+
+function validateServiceUrl(value: string): void {
+  const url = new URL(value, window.location.origin);
+  if (url.protocol !== 'https:' && url.origin !== window.location.origin)
+    throw new Error('Official endpoints require HTTPS or same origin');
+  if (url.username || url.password || url.hash) throw new Error('Official endpoint URL is unsafe');
+}
+
+function validateSafetyPolicy(value: unknown): SafetyPolicy {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Malformed safety policy payload');
+  const entries = (value as Partial<SafetyPolicy>).entries;
+  return { entries: validateSafetyEntries(entries ?? []) };
+}
+
+function validateSafetyEntries(entries: SafetyEntry[]): SafetyEntry[] {
+  if (!Array.isArray(entries) || entries.length > 10_000)
+    throw new Error('Safety policy entry count exceeds limit');
+  const now = Math.floor(Date.now() / 1_000);
+  return entries.filter((entry) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Malformed safety entry');
+    const targets = [entry.onionKey, entry.manifestHash].filter(Boolean);
+    if (targets.length !== 1 || !/^[0-9a-f]{64}$/.test(targets[0]!))
+      throw new Error('Safety entry must identify exactly one lowercase 32-byte target');
+    if (!['warning', 'critical'].includes(entry.severity))
+      throw new Error('Invalid safety severity');
+    if (
+      !/^[a-z0-9_-]{1,32}$/.test(entry.reasonCode) ||
+      typeof entry.note !== 'string' ||
+      entry.note.length > 200
+    )
+      throw new Error('Invalid safety reason or note');
+    if (!Number.isSafeInteger(entry.expiresAt) || entry.expiresAt < 0)
+      throw new Error('Invalid safety entry expiry');
+    return entry.expiresAt > now;
+  });
 }

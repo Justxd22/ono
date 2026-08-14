@@ -10,27 +10,27 @@ This table is the handoff source of truth for the Signet alpha. “Partial” me
 path exists but one or more acceptance items listed below still require implementation or
 operational evidence.
 
-| Packet | Status   | Remaining work                                                       |
-| ------ | -------- | -------------------------------------------------------------------- |
-| P0.1   | Complete | —                                                                    |
-| P0.2   | Complete | —                                                                    |
-| P1.1   | Complete | —                                                                    |
-| P1.2   | Complete | —                                                                    |
-| P1.3   | Complete | —                                                                    |
-| P2.1   | Complete | —                                                                    |
-| P2.2   | Complete | —                                                                    |
-| P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                     |
-| P2.4   | Complete | —                                                                    |
-| P3.1   | Complete | —                                                                    |
-| P3.2   | Partial  | Bitcoin Core regtest replacement scenarios                           |
-| P3.3   | Complete | —                                                                    |
-| P3.4   | Partial  | Regtest restart, confirmation, conflict, and reorg scenario coverage |
-| P4.1   | Complete | Operational load/abuse testing                                       |
-| P4.2   | Complete | —                                                                    |
-| P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills   |
-| P5.1   | External | 30-day/100-bundle Signet soak evidence                               |
-| P5.2   | External | Independent security review and finding resolution                   |
-| P5.3   | Blocked  | Requires P5.1 and P5.2; mainnet creation remains disabled            |
+| Packet | Status   | Remaining work                                                     |
+| ------ | -------- | ------------------------------------------------------------------ |
+| P0.1   | Complete | —                                                                  |
+| P0.2   | Complete | —                                                                  |
+| P1.1   | Complete | —                                                                  |
+| P1.2   | Complete | —                                                                  |
+| P1.3   | Complete | —                                                                  |
+| P2.1   | Complete | —                                                                  |
+| P2.2   | Complete | —                                                                  |
+| P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                   |
+| P2.4   | Complete | —                                                                  |
+| P3.1   | Complete | —                                                                  |
+| P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                    |
+| P3.3   | Complete | —                                                                  |
+| P3.4   | Partial  | Real Core regtest lifecycle and operator recovery controls         |
+| P4.1   | Partial  | Operational load/abuse testing                                     |
+| P4.2   | Complete | —                                                                  |
+| P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills |
+| P5.1   | External | 30-day/100-bundle Signet soak evidence                             |
+| P5.2   | External | Independent security review and finding resolution                 |
+| P5.3   | Blocked  | Requires P5.1 and P5.2; mainnet creation remains disabled          |
 
 ## Phase 0 — contracts and repository
 
@@ -98,7 +98,7 @@ secret handling; deterministic files suitable for onion hosting.
 Implement UTXO model, safe selection, exact burn record, three-conflict bundle, PSBT v0,
 semantic review/finalization validation, fee caps, and regtest replacement scenarios.
 
-### P3.3 Wallet adapters and studio — partial
+### P3.3 Wallet adapters and studio — complete
 
 Build portable exports/imports and capability-isolated Xverse/Leather/UniSat adapters,
 then the full resumable studio and mandatory acknowledgements.
@@ -110,7 +110,7 @@ scheduler, conflict monitoring, and redacted event UI.
 
 ## Phase 4 — official infrastructure
 
-### P4.1 Raw-chain gateway — complete
+### P4.1 Raw-chain gateway — partial
 
 Implement bounded Core-backed endpoints, burn-aware broadcast, caching/CORS/rate limits,
 and statelessness tests proving no ad list/index exists.

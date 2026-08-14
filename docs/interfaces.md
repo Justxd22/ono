@@ -143,6 +143,12 @@ private keys, or arbitrary Bitcoin Core methods. `bundle.schedule` accepts the r
 and its fully signed raw transaction. The bridge independently revalidates every field before
 persistence; an identical retry returns the existing schedule.
 
+On confirmation the scheduler persists Core's confirming block hash. It periodically checks that
+header's canonical-chain confirmation count even after the transaction has reached the
+Confirmed state. A non-positive count atomically moves the schedule to Reorged, clears the stale
+block hash, and appends a redacted audit event. Conflicting schedules remain halted pending an
+explicit operator review; they are never all released automatically after a reorganization.
+
 ## Runtime configuration and registries
 
 The static application loads same-origin `/ono-runtime.json`, containing network, feature

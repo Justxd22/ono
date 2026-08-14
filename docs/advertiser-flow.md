@@ -124,6 +124,10 @@ list. The bridge records schedule, broadcast, confirmation, cancellation, error,
 shared-input halt transitions without placing raw transactions, input outpoints, addresses,
 or transaction identifiers in event messages. Transaction identifiers remain visible only
 in the explicit schedule list needed to audit the signed bundle.
+Confirmed schedules retain the confirming block hash and remain under canonical-chain
+observation. If Core reports that block outside the active chain, the schedule becomes Reorged,
+an audit event is persisted, and automatic broadcasting stays stopped until the operator reviews
+the bundle again. Existing bridge databases are migrated in place without dropping schedules.
 The user sees txids, heights, source agreement, and actionable recovery instructions.
 
 ## Mandatory final confirmation

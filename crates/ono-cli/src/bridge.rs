@@ -658,6 +658,23 @@ async fn scheduler_loop(state: BridgeState) {
             };
             rows.filter_map(Result::ok).collect::<Vec<_>>()
         };
+        let confirmed_ids = {
+            let Ok(connection) = Connection::open(&state.database) else {
+                continue;
+            };
+            let Ok(mut statement) = connection.prepare(
+                "SELECT id FROM schedules WHERE state='confirmed' AND confirmed_blockhash IS NOT NULL ORDER BY id",
+            ) else {
+                continue;
+            };
+            let Ok(rows) = statement.query_map([], |row| row.get::<_, i64>(0)) else {
+                continue;
+            };
+            rows.filter_map(Result::ok).collect::<Vec<_>>()
+        };
+        for id in confirmed_ids {
+            let _ = monitor_confirmed_canonicality(&state, id).await;
+        }
         for id in broadcast_ids {
             let _ = monitor_broadcast_confirmation(&state, id).await;
         }
@@ -751,11 +768,15 @@ async fn monitor_broadcast_confirmation(
     if confirmations == 0 {
         return Ok(());
     }
+    let blockhash = detail
+        .get("blockhash")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("confirmed transaction response omitted blockhash")?;
     let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&hex::decode(raw)?)?;
     let connection = Connection::open(&state.database)?;
     connection.execute(
-        "UPDATE schedules SET state='confirmed', last_error=NULL WHERE id=?1 AND state='broadcast'",
-        [id],
+        "UPDATE schedules SET state='confirmed', confirmed_blockhash=?2, last_error=NULL WHERE id=?1 AND state='broadcast'",
+        params![id, blockhash],
     )?;
     record_event(
         &connection,
@@ -767,6 +788,48 @@ async fn monitor_broadcast_confirmation(
     )?;
     drop(connection);
     halt_conflicting_schedules(state, &transaction, Some(id))?;
+    Ok(())
+}
+
+async fn monitor_confirmed_canonicality(
+    state: &BridgeState,
+    id: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (blockhash, role): (String, String) = Connection::open(&state.database)?.query_row(
+        "SELECT confirmed_blockhash, role FROM schedules WHERE id=?1 AND state='confirmed'",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let header: serde_json::Value = core_rpc(
+        state,
+        "getblockheader",
+        serde_json::json!([blockhash, true]),
+    )
+    .await?;
+    let confirmations = header
+        .get("confirmations")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or("block header response omitted confirmations")?;
+    if confirmations > 0 {
+        return Ok(());
+    }
+    let connection = Connection::open(&state.database)?;
+    let changed = connection.execute(
+        "UPDATE schedules SET state='reorged', confirmed_blockhash=NULL,
+         last_error='confirmation was removed from the canonical chain; review bundle before rescheduling'
+         WHERE id=?1 AND state='confirmed'",
+        [id],
+    )?;
+    if changed == 1 {
+        record_event(
+            &connection,
+            "broadcast.reorged",
+            Some(id),
+            Some(&role),
+            "reorged",
+            "Confirmed transaction left the canonical chain; manual bundle review is required",
+        )?;
+    }
     Ok(())
 }
 
@@ -881,7 +944,7 @@ fn initialize_database(path: &Path) -> Result<(), rusqlite::Error> {
          CREATE TABLE IF NOT EXISTS schedules(
            id INTEGER PRIMARY KEY, role TEXT NOT NULL, txid TEXT NOT NULL,
            raw_tx_hex TEXT NOT NULL, trigger_height INTEGER NOT NULL,
-           state TEXT NOT NULL, last_error TEXT
+           state TEXT NOT NULL, last_error TEXT, confirmed_blockhash TEXT
          );
          CREATE UNIQUE INDEX IF NOT EXISTS schedules_txid_unique ON schedules(txid);
          CREATE TABLE IF NOT EXISTS events(
@@ -890,7 +953,13 @@ fn initialize_database(path: &Path) -> Result<(), rusqlite::Error> {
            state TEXT NOT NULL, message TEXT NOT NULL
          );
          CREATE INDEX IF NOT EXISTS events_created_at ON events(created_at);",
-    )
+    )?;
+    // Idempotent forward migration for databases created before canonical confirmation tracking.
+    let _ = Connection::open(path)?.execute(
+        "ALTER TABLE schedules ADD COLUMN confirmed_blockhash TEXT",
+        [],
+    );
+    Ok(())
 }
 
 fn record_event(
@@ -1006,8 +1075,57 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bitcoin::hashes::Hash;
     use bitcoin::key::Secp256k1;
     use bitcoin::secp256k1::{PublicKey, SecretKey};
+    use bitcoin::{OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+
+    fn test_transaction(tag: u8) -> Transaction {
+        Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::new(bitcoin::Txid::from_slice(&[7; 32]).unwrap(), 0),
+                script_sig: ScriptBuf::from_bytes(vec![1]),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::default(),
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(10_000 - u64::from(tag)),
+                script_pubkey: ScriptBuf::new_op_return([tag]),
+            }],
+        }
+    }
+
+    fn test_state(path: PathBuf, rpc_url: Option<String>) -> BridgeState {
+        BridgeState {
+            network: BridgeNetwork::Regtest,
+            allowed_origin: "http://127.0.0.1:5173".into(),
+            pairing_hash: [0; 32],
+            auth: Arc::new(Mutex::new(None)),
+            database: path,
+            rpc_url,
+            client: Client::builder().build().unwrap(),
+            tor_client: None,
+        }
+    }
+
+    fn insert_schedule(path: &Path, role: &str, transaction: &Transaction, state: &str) -> i64 {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO schedules(role,txid,raw_tx_hex,trigger_height,state)
+                 VALUES(?1,?2,?3,100,?4)",
+                params![
+                    role,
+                    transaction.compute_txid().to_string(),
+                    hex::encode(bitcoin::consensus::serialize(transaction)),
+                    state
+                ],
+            )
+            .unwrap();
+        connection.last_insert_rowid()
+    }
 
     #[test]
     fn tor_proxy_requires_proxy_dns_and_loopback() {
@@ -1068,6 +1186,108 @@ mod tests {
         let next = events_tail(&state, &serde_json::json!({ "after_id": rows[0].id })).unwrap();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].kind, "broadcast.accepted");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn database_restart_preserves_schedules_and_migrates_confirmation_tracking() {
+        let path = std::env::temp_dir().join(format!("ono-restart-{}.sqlite", random_hex(8)));
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE schedules(
+                   id INTEGER PRIMARY KEY, role TEXT NOT NULL, txid TEXT NOT NULL,
+                   raw_tx_hex TEXT NOT NULL, trigger_height INTEGER NOT NULL,
+                   state TEXT NOT NULL, last_error TEXT
+                 );",
+            )
+            .unwrap();
+        initialize_database(&path).unwrap();
+        insert_schedule(&path, "primary", &test_transaction(1), "scheduled");
+        initialize_database(&path).unwrap();
+        let rows = list(&test_state(path.clone(), None)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].state, "scheduled");
+        let has_column = Connection::open(&path)
+            .unwrap()
+            .prepare("SELECT confirmed_blockhash FROM schedules")
+            .is_ok();
+        assert!(has_column);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[derive(Clone)]
+    struct MockCore {
+        winning_txid: String,
+    }
+
+    async fn lifecycle_mock(
+        State(mock): State<MockCore>,
+        Json(request): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        let result = match request["method"].as_str() {
+            Some("gettxout") => serde_json::json!({ "value": 1 }),
+            Some("sendrawtransaction") => {
+                let raw = request["params"][0].as_str().unwrap();
+                let transaction: Transaction =
+                    bitcoin::consensus::deserialize(&hex::decode(raw).unwrap()).unwrap();
+                serde_json::json!(transaction.compute_txid().to_string())
+            }
+            Some("getrawtransaction") if request["params"][0] == mock.winning_txid => {
+                serde_json::json!({ "confirmations": 1, "blockhash": "aa".repeat(32) })
+            }
+            Some("getrawtransaction") => serde_json::json!({ "confirmations": 0 }),
+            Some("getblockheader") => serde_json::json!({ "confirmations": -1 }),
+            _ => serde_json::Value::Null,
+        };
+        Json(serde_json::json!({ "result": result, "error": null }))
+    }
+
+    #[tokio::test]
+    async fn replacement_confirmation_halts_conflicts_and_reorg_is_persisted() {
+        let path = std::env::temp_dir().join(format!("ono-lifecycle-{}.sqlite", random_hex(8)));
+        initialize_database(&path).unwrap();
+        let primary = test_transaction(1);
+        let replacement = test_transaction(2);
+        let primary_id = insert_schedule(&path, "primary", &primary, "scheduled");
+        let replacement_id = insert_schedule(&path, "replacement", &replacement, "scheduled");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/", post(lifecycle_mock))
+                    .with_state(MockCore {
+                        winning_txid: replacement.compute_txid().to_string(),
+                    }),
+            )
+            .await
+            .unwrap();
+        });
+        let state = test_state(path.clone(), Some(format!("http://{address}")));
+
+        broadcast_schedule(&state, primary_id).await.unwrap();
+        broadcast_schedule(&state, replacement_id).await.unwrap();
+        monitor_broadcast_confirmation(&state, replacement_id)
+            .await
+            .unwrap();
+        let rows = list(&state).unwrap();
+        assert_eq!(rows[0].state, "halted");
+        assert_eq!(rows[1].state, "confirmed");
+
+        monitor_confirmed_canonicality(&state, replacement_id)
+            .await
+            .unwrap();
+        let rows = list(&state).unwrap();
+        assert_eq!(rows[1].state, "reorged");
+        assert!(rows[1].last_error.as_deref().unwrap().contains("review"));
+        let events = events_tail(&state, &serde_json::json!({})).unwrap();
+        assert_eq!(events.last().unwrap().kind, "broadcast.reorged");
+        assert!(!events.last().unwrap().message.contains(&"aa".repeat(32)));
+
+        task.abort();
         std::fs::remove_file(path).unwrap();
     }
 

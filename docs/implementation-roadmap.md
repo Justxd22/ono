@@ -16,7 +16,7 @@ operational evidence.
 | P0.2   | Complete | —                                                                       |
 | P1.1   | Complete | —                                                                       |
 | P1.2   | Partial  | Expand fuzz/property and golden-vector corpus                           |
-| P1.3   | Partial  | Browser native/WASM parity runner and cooperative worker cancellation   |
+| P1.3   | Partial  | Browser native/WASM parity runner                                       |
 | P2.1   | Partial  | Broaden deterministic failure/reorg fixtures                            |
 | P2.2   | Complete | —                                                                       |
 | P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                        |

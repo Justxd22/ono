@@ -126,7 +126,6 @@ export function useScanner(): ScannerState {
 
   useEffect(() => {
     const controller = new AbortController();
-    const worker = new Worker(new URL('./scanner.worker.ts', import.meta.url), { type: 'module' });
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const run = async () => {
       try {
@@ -210,7 +209,7 @@ export function useScanner(): ScannerState {
           phase: `Verifying ${snapshot.blocks.length} qualifying blocks`,
           ...(lastReady.current ? { previous: lastReady.current } : {}),
         });
-        const parsed = await parseInWorker(worker, config.network, snapshot, controller.signal);
+        const parsed = await parseInWorker(config.network, snapshot, controller.signal);
         const reorg = lastReady.current
           ? snapshot.tip.height < lastReady.current.snapshot.tip.height ||
             snapshot.blocks.some((block) =>
@@ -252,7 +251,6 @@ export function useScanner(): ScannerState {
     return () => {
       controller.abort();
       if (refreshTimer !== undefined) clearTimeout(refreshTimer);
-      worker.terminate();
     };
   }, []);
 
@@ -264,7 +262,6 @@ export function useScanner(): ScannerState {
     }
     setHistorical({ status: 'loading', scope, epoch });
     const controller = new AbortController();
-    const worker = new Worker(new URL('./scanner.worker.ts', import.meta.url), { type: 'module' });
     try {
       const snapshot = await scanEpochSlots(
         context.network,
@@ -275,7 +272,7 @@ export function useScanner(): ScannerState {
         context.checkpoint,
         rawBlockCache,
       );
-      const parsed = await parseInWorker(worker, context.network, snapshot, controller.signal);
+      const parsed = await parseInWorker(context.network, snapshot, controller.signal);
       setHistorical({
         status: 'ready',
         scope,
@@ -293,7 +290,7 @@ export function useScanner(): ScannerState {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      worker.terminate();
+      controller.abort();
     }
   }, []);
 
@@ -306,15 +303,26 @@ function strictHex(value: string, bytes: number, field: string): Uint8Array {
   return Uint8Array.from(value.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16));
 }
 
-function parseInWorker(
-  worker: Worker,
+export function parseInWorker(
   network: OnoNetwork,
   snapshot: ScanSnapshot,
   signal: AbortSignal,
 ): Promise<{ boards: Record<string, BoardEntry[]>; observations: number }> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const worker = new Worker(new URL('./scanner.worker.ts', import.meta.url), { type: 'module' });
     const id = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-    const onAbort = () => reject(signal.reason);
+    const finish = () => {
+      signal.removeEventListener('abort', onAbort);
+      worker.terminate();
+    };
+    const onAbort = () => {
+      finish();
+      reject(signal.reason ?? new DOMException('Scan cancelled', 'AbortError'));
+    };
     signal.addEventListener('abort', onAbort, { once: true });
     worker.onmessage = (
       event: MessageEvent<{
@@ -326,10 +334,14 @@ function parseInWorker(
       }>,
     ) => {
       if (event.data.id !== id) return;
-      signal.removeEventListener('abort', onAbort);
-      if (!event.data.ok || !event.data.boards || event.data.observations === undefined)
+      finish();
+      if (!event.data.ok || !event.data.boards || event.data.observations === undefined) {
         reject(new Error(event.data.error ?? 'Protocol worker failed'));
-      else resolve({ boards: event.data.boards, observations: event.data.observations });
+      } else resolve({ boards: event.data.boards, observations: event.data.observations });
+    };
+    worker.onerror = (event) => {
+      finish();
+      reject(new Error(event.message || 'Protocol worker crashed'));
     };
     const blocks = cloneBlocksForWorker(snapshot);
     worker.postMessage(

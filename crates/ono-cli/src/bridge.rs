@@ -1014,19 +1014,28 @@ async fn core_rpc<T: serde::de::DeserializeOwned>(
     method: &str,
     params: serde_json::Value,
 ) -> Result<T, Box<dyn std::error::Error>> {
-    let url = state
+    let configured_url = state
         .rpc_url
         .as_ref()
         .ok_or("Bitcoin RPC is not configured")?;
-    let response = state
-        .client
-        .post(url)
-        .json(&serde_json::json!({
-            "jsonrpc": "2.0", "id": "ono-bridge", "method": method, "params": params
-        }))
-        .send()
-        .await?
-        .error_for_status()?;
+    let mut url = reqwest::Url::parse(configured_url)?;
+    let username = (!url.username().is_empty()).then(|| url.username().to_owned());
+    let password = url.password().map(str::to_owned);
+    if username.is_some() {
+        url.set_username("")
+            .map_err(|()| "invalid Bitcoin RPC username")?;
+        url.set_password(None)
+            .map_err(|()| "invalid Bitcoin RPC password")?;
+    }
+    let request = state.client.post(url).json(&serde_json::json!({
+        "jsonrpc": "2.0", "id": "ono-bridge", "method": method, "params": params
+    }));
+    let request = if let Some(username) = username {
+        request.basic_auth(username, password)
+    } else {
+        request
+    };
+    let response = request.send().await?.error_for_status()?;
     let value: serde_json::Value = response.json().await?;
     if !value["error"].is_null() {
         return Err(format!("Bitcoin RPC error: {}", value["error"]).into());
@@ -1175,6 +1184,7 @@ mod tests {
     use bitcoin::key::Secp256k1;
     use bitcoin::secp256k1::{PublicKey, SecretKey};
     use bitcoin::{OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+    use std::str::FromStr;
 
     fn test_transaction(tag: u8) -> Transaction {
         Transaction {
@@ -1398,6 +1408,164 @@ mod tests {
         assert_eq!(error.0, StatusCode::CONFLICT);
 
         task.abort();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    async fn signed_regtest_transaction(
+        state: &BridgeState,
+        outpoint: OutPoint,
+        destination: &ScriptBuf,
+        input_sats: u64,
+        fee_sats: u64,
+    ) -> Transaction {
+        let unsigned = Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(input_sats.checked_sub(fee_sats).unwrap()),
+                script_pubkey: destination.clone(),
+            }],
+        };
+        let result: serde_json::Value = core_rpc(
+            state,
+            "signrawtransactionwithwallet",
+            serde_json::json!([hex::encode(bitcoin::consensus::serialize(&unsigned))]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["complete"], true);
+        bitcoin::consensus::deserialize(
+            &hex::decode(result["hex"].as_str().expect("signed transaction hex")).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a funded Bitcoin Core 30+ regtest wallet; run scripts/regtest-integration.sh"]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "single chronological external-node scenario"
+    )]
+    async fn real_core_replacement_restart_confirmation_reorg_and_recovery() {
+        let rpc_url = std::env::var("ONO_REGTEST_RPC_URL")
+            .expect("ONO_REGTEST_RPC_URL must identify the funded test wallet RPC endpoint");
+        let path = std::env::temp_dir().join(format!("ono-core-regtest-{}.sqlite", random_hex(8)));
+        initialize_database(&path).unwrap();
+        let state = test_state(path.clone(), Some(rpc_url));
+
+        let unspent: Vec<serde_json::Value> =
+            core_rpc(&state, "listunspent", serde_json::json!([1]))
+                .await
+                .unwrap();
+        let coin = unspent
+            .first()
+            .expect("regtest runner must fund the wallet");
+        let outpoint = OutPoint::new(
+            bitcoin::Txid::from_str(coin["txid"].as_str().unwrap()).unwrap(),
+            coin["vout"].as_u64().unwrap().try_into().unwrap(),
+        );
+        let input_sats =
+            Amount::from_str_in(&coin["amount"].to_string(), bitcoin::Denomination::Bitcoin)
+                .unwrap()
+                .to_sat();
+        let destination: String = core_rpc(
+            &state,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-destination", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let destination = bitcoin::Address::from_str(&destination)
+            .unwrap()
+            .require_network(bitcoin::Network::Regtest)
+            .unwrap()
+            .script_pubkey();
+
+        let primary =
+            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 10_000).await;
+        let replacement =
+            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 20_000).await;
+        let cancel =
+            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 30_000).await;
+        let primary_id = insert_schedule(&path, "primary", &primary, "scheduled");
+        let replacement_id = insert_schedule(&path, "replacement", &replacement, "scheduled");
+        let _cancel_id = insert_schedule(&path, "cancel", &cancel, "scheduled");
+
+        broadcast_schedule(&state, primary_id).await.unwrap();
+        drop(state);
+        initialize_database(&path).unwrap();
+        let restarted = test_state(
+            path.clone(),
+            Some(std::env::var("ONO_REGTEST_RPC_URL").unwrap()),
+        );
+        assert_eq!(list(&restarted).unwrap()[0].state, "broadcast");
+        broadcast_schedule(&restarted, replacement_id)
+            .await
+            .unwrap();
+
+        let mining_address: String = core_rpc(
+            &restarted,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-mining", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let blocks: Vec<String> = core_rpc(
+            &restarted,
+            "generatetoaddress",
+            serde_json::json!([1, mining_address]),
+        )
+        .await
+        .unwrap();
+        monitor_broadcast_confirmation(&restarted, replacement_id)
+            .await
+            .unwrap();
+        let rows = list(&restarted).unwrap();
+        assert_eq!(rows[0].state, "halted");
+        assert_eq!(rows[1].state, "confirmed");
+        assert_eq!(rows[2].state, "halted");
+
+        let _: serde_json::Value = core_rpc(
+            &restarted,
+            "invalidateblock",
+            serde_json::json!([blocks[0]]),
+        )
+        .await
+        .unwrap();
+        monitor_confirmed_canonicality(&restarted, replacement_id)
+            .await
+            .unwrap();
+        assert_eq!(list(&restarted).unwrap()[1].state, "reorged");
+        let recovered = recover_schedule(&restarted, &serde_json::json!({ "id": replacement_id }))
+            .await
+            .unwrap();
+        assert_eq!(recovered["state"], "broadcast");
+
+        let events = events_tail(&restarted, &serde_json::json!({})).unwrap();
+        for kind in [
+            "broadcast.accepted",
+            "broadcast.confirmed",
+            "bundle.halted",
+            "broadcast.reorged",
+            "schedule.recovered",
+        ] {
+            assert!(
+                events.iter().any(|event| event.kind == kind),
+                "missing {kind}"
+            );
+        }
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.message.contains(&outpoint.txid.to_string()))
+        );
+        drop(restarted);
         std::fs::remove_file(path).unwrap();
     }
 

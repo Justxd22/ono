@@ -22,9 +22,9 @@ operational evidence.
 | P2.3   | Complete | —                                                               |
 | P2.4   | Complete | —                                                               |
 | P3.1   | Complete | —                                                               |
-| P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                 |
+| P3.2   | Partial  | Core cancel, missed-window, and external-spend scenarios        |
 | P3.3   | Complete | —                                                               |
-| P3.4   | Partial  | Real Bitcoin Core regtest lifecycle evidence                    |
+| P3.4   | Partial  | Core cancel/missed-window/external-spend lifecycle evidence     |
 | P4.1   | Complete | Global admission controls, HTTP saturation tests, load harness  |
 | P4.2   | Complete | —                                                               |
 | P4.3   | Partial  | OCI signing/reproducibility and production key/restore evidence |
@@ -96,7 +96,9 @@ secret handling; deterministic files suitable for onion hosting.
 ### P3.2 Transaction engine — partial
 
 Implement UTXO model, safe selection, exact burn record, three-conflict bundle, PSBT v0,
-semantic review/finalization validation, fee caps, and regtest replacement scenarios.
+semantic review/finalization validation, fee caps, and regtest replacement scenarios. The pinned
+Core 30.3 job now proves real wallet signing, BIP125 primary replacement, mining, and reorg return
+to the mempool; cancel, missed-window, and externally confirmed spend cases remain.
 
 ### P3.3 Wallet adapters and studio — complete
 
@@ -106,7 +108,9 @@ then the full resumable studio and mandatory acknowledgements.
 ### P3.4 Bridge and scheduler — partial
 
 Implement pairing, narrow RPC, Core/Tor transports, mode-0600 SQLite, restart-safe height
-scheduler, conflict monitoring, and redacted event UI.
+scheduler, conflict monitoring, and redacted event UI. The external-node scenario now proves
+SQLite restart, replacement confirmation, shared-input halt, canonical-block invalidation,
+redacted events, and explicit recovery against Core; the remaining lifecycle cases track P3.2.
 
 ## Phase 4 — official infrastructure
 

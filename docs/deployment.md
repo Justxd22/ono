@@ -52,6 +52,9 @@ last verified view.
 
 - Use Core 30+ and verify configured relay policy accepts v1 value-bearing OP_RETURN.
 - Gateway credentials are local secrets with only required RPC permissions/network access.
+- The bridge accepts HTTP Basic credentials embedded in its configured RPC URL for isolated local
+  Core deployments and removes them from the request URL before transport. Prefer the documented
+  cookie-authenticated local proxy in production so credentials never appear in configuration.
 - The gateway independently validates requested block hashes and outbound ONO transaction
   semantics. It does not expose generic RPC.
 - Header and block bytes returned by Core are parsed and rebound to the requested hash; blocks

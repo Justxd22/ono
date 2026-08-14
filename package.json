@@ -17,6 +17,7 @@
     "package:static": "./scripts/package-static.sh",
     "check:reproducible": "./scripts/check-reproducible-static.sh",
     "test:gateway-load": "node scripts/gateway-load.mjs",
+    "test:regtest": "./scripts/regtest-integration.sh",
     "format": "prettier --write . && cargo fmt --all",
     "format:check": "prettier --check . && cargo fmt --all --check",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"

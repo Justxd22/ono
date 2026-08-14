@@ -48,3 +48,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium firefox
       - run: pnpm test:e2e
+
+  regtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2025-11-07
+      - name: Install pinned Bitcoin Core
+        run: ./scripts/install-bitcoin-core.sh "$RUNNER_TEMP/bitcoin-core" >> "$GITHUB_PATH"
+      - run: ./scripts/regtest-integration.sh

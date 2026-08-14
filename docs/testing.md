@@ -39,13 +39,14 @@ MSW simulates gateway/Esplora failures. No CI test depends on public endpoints.
   primary confirmation, replacement confirmation, cancel confirmation, missed window,
   reorg, restart, and conflicting external spend.
 
-`pnpm test:regtest` runs the external-node scenario against Bitcoin Core 30+. It funds an
-ephemeral descriptor wallet, signs fee-ordered transactions sharing a confirmed input, proves
-Core replaces the primary in its mempool, restarts bridge state from SQLite, mines and observes
-the replacement, halts its conflicts, invalidates the confirming block, and exercises explicit
-reorg recovery. CI installs the official Core 30.3 Linux archive only after checking its pinned
-SHA-256. Local operators may put any Core 30+ `bitcoind` and `bitcoin-cli` on `PATH`; all node and
-wallet state is confined to a temporary regtest directory and removed after the run.
+`pnpm test:regtest` runs the external-node scenarios against Bitcoin Core 30+. They fund an
+ephemeral descriptor wallet, sign fee-ordered transactions sharing confirmed inputs, and prove
+primary, BIP125 replacement, and height-locked cancel confirmations. They also restart bridge
+state from SQLite, reject a stale burn after its exact trigger height, halt bundles after a
+confirmed external shared-input spend, invalidate a confirming block, and exercise explicit reorg
+recovery. CI installs the official Core 30.3 Linux archive only after checking its pinned SHA-256.
+Local operators may put any Core 30+ `bitcoind` and `bitcoin-cli` on `PATH`; all node and wallet
+state is confined to a temporary regtest directory and removed after the run.
 
 ## Bridge and infrastructure tests
 

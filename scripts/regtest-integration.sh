@@ -34,9 +34,7 @@ trap cleanup EXIT INT TERM
 "${CLI[@]}" createwallet ono >/dev/null
 WALLET_CLI=("${CLI[@]}" -rpcwallet=ono)
 MINING_ADDRESS=$("${WALLET_CLI[@]}" getnewaddress ono-regtest-funding bech32)
-"${WALLET_CLI[@]}" generatetoaddress 101 "$MINING_ADDRESS" >/dev/null
+"${WALLET_CLI[@]}" generatetoaddress 110 "$MINING_ADDRESS" >/dev/null
 
 export ONO_REGTEST_RPC_URL="http://${RPC_USER}:${RPC_PASSWORD}@127.0.0.1:${RPC_PORT}/wallet/ono"
-cargo test -p ono-cli \
-  bridge::tests::real_core_replacement_restart_confirmation_reorg_and_recovery \
-  -- --ignored --exact --nocapture
+cargo test -p ono-cli bridge::tests::real_core_ -- --ignored --nocapture --test-threads=1

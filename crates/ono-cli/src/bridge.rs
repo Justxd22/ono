@@ -723,61 +723,93 @@ async fn scheduler_loop(state: BridgeState) {
     let mut interval = tokio::time::interval(Duration::from_secs(15));
     loop {
         interval.tick().await;
-        let Some(_) = state.rpc_url else { continue };
-        let Ok(height) = core_rpc::<u32>(&state, "getblockcount", serde_json::json!([])).await
-        else {
-            continue;
-        };
-        let ids = {
-            let Ok(connection) = Connection::open(&state.database) else {
-                continue;
-            };
-            let Ok(mut statement) = connection.prepare(
-                "SELECT id FROM schedules WHERE state='scheduled' AND trigger_height<=?1 ORDER BY trigger_height,id",
-            ) else { continue };
-            let Ok(rows) = statement.query_map([height], |row| row.get::<_, i64>(0)) else {
-                continue;
-            };
-            rows.filter_map(Result::ok).collect::<Vec<_>>()
-        };
-        let broadcast_ids = {
-            let Ok(connection) = Connection::open(&state.database) else {
-                continue;
-            };
-            let Ok(mut statement) =
-                connection.prepare("SELECT id FROM schedules WHERE state='broadcast' ORDER BY id")
-            else {
-                continue;
-            };
-            let Ok(rows) = statement.query_map([], |row| row.get::<_, i64>(0)) else {
-                continue;
-            };
-            rows.filter_map(Result::ok).collect::<Vec<_>>()
-        };
-        let confirmed_ids = {
-            let Ok(connection) = Connection::open(&state.database) else {
-                continue;
-            };
-            let Ok(mut statement) = connection.prepare(
-                "SELECT id FROM schedules WHERE state='confirmed' AND confirmed_blockhash IS NOT NULL ORDER BY id",
-            ) else {
-                continue;
-            };
-            let Ok(rows) = statement.query_map([], |row| row.get::<_, i64>(0)) else {
-                continue;
-            };
-            rows.filter_map(Result::ok).collect::<Vec<_>>()
-        };
-        for id in confirmed_ids {
-            let _ = monitor_confirmed_canonicality(&state, id).await;
-        }
-        for id in broadcast_ids {
-            let _ = monitor_broadcast_confirmation(&state, id).await;
-        }
-        for id in ids {
-            let _ = broadcast_schedule(&state, id).await;
-        }
+        let _ = scheduler_tick(&state).await;
     }
+}
+
+async fn scheduler_tick(state: &BridgeState) -> Result<(), Box<dyn std::error::Error>> {
+    if state.rpc_url.is_none() {
+        return Ok(());
+    }
+    let height = core_rpc::<u32>(state, "getblockcount", serde_json::json!([])).await?;
+    mark_missed_schedules(state, height)?;
+    let ids = schedule_ids(
+        state,
+        "SELECT id FROM schedules WHERE state='scheduled' AND
+         ((role IN ('primary','replacement') AND trigger_height=?1) OR
+          (role='cancel' AND trigger_height<=?1)) ORDER BY trigger_height,id",
+        Some(height),
+    )?;
+    let broadcast_ids = schedule_ids(
+        state,
+        "SELECT id FROM schedules WHERE state='broadcast' ORDER BY id",
+        None,
+    )?;
+    let confirmed_ids = schedule_ids(
+        state,
+        "SELECT id FROM schedules WHERE state='confirmed' AND confirmed_blockhash IS NOT NULL ORDER BY id",
+        None,
+    )?;
+    for id in confirmed_ids {
+        let _ = monitor_confirmed_canonicality(state, id).await;
+    }
+    for id in broadcast_ids {
+        let _ = monitor_broadcast_confirmation(state, id).await;
+    }
+    for id in ids {
+        let _ = broadcast_schedule(state, id).await;
+    }
+    Ok(())
+}
+
+fn schedule_ids(
+    state: &BridgeState,
+    sql: &str,
+    height: Option<u32>,
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let connection = Connection::open(&state.database)?;
+    let mut statement = connection.prepare(sql)?;
+    if let Some(height) = height {
+        statement
+            .query_map([height], |row| row.get::<_, i64>(0))?
+            .collect()
+    } else {
+        statement
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect()
+    }
+}
+
+fn mark_missed_schedules(state: &BridgeState, height: u32) -> Result<(), rusqlite::Error> {
+    let mut connection = Connection::open(&state.database)?;
+    let transaction = connection.transaction()?;
+    let missed = {
+        let mut statement = transaction.prepare(
+            "SELECT id,role FROM schedules WHERE state='scheduled'
+             AND role IN ('primary','replacement') AND trigger_height<?1 ORDER BY id",
+        )?;
+        statement
+            .query_map([height], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (id, role) in missed {
+        transaction.execute(
+            "UPDATE schedules SET state='missed',
+             last_error='broadcast height passed while bridge was unavailable' WHERE id=?1",
+            [id],
+        )?;
+        record_event(
+            &transaction,
+            "schedule.missed",
+            Some(id),
+            Some(&role),
+            "missed",
+            "Eligible broadcast height passed; stale burn transaction was not broadcast",
+        )?;
+    }
+    transaction.commit()
 }
 
 async fn broadcast_schedule(
@@ -1322,6 +1354,37 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn stale_burn_schedules_fail_closed_while_cancel_remains_available() {
+        let path = std::env::temp_dir().join(format!("ono-missed-{}.sqlite", random_hex(8)));
+        initialize_database(&path).unwrap();
+        insert_schedule(&path, "primary", &test_transaction(1), "scheduled");
+        insert_schedule(&path, "replacement", &test_transaction(2), "scheduled");
+        insert_schedule(&path, "cancel", &test_transaction(3), "scheduled");
+        let state = test_state(path.clone(), None);
+
+        mark_missed_schedules(&state, 101).unwrap();
+        let rows = list(&state).unwrap();
+        assert_eq!(rows[0].state, "missed");
+        assert_eq!(rows[1].state, "missed");
+        assert_eq!(rows[2].state, "scheduled");
+        assert!(rows[0].last_error.as_deref().unwrap().contains("passed"));
+        let events = events_tail(&state, &serde_json::json!({})).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.kind == "schedule.missed")
+                .count(),
+            2
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| !event.message.contains("transaction id"))
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[derive(Clone)]
     struct MockCore {
         winning_txid: String,
@@ -1417,10 +1480,11 @@ mod tests {
         destination: &ScriptBuf,
         input_sats: u64,
         fee_sats: u64,
+        lock_time: bitcoin::absolute::LockTime,
     ) -> Transaction {
         let unsigned = Transaction {
             version: bitcoin::transaction::Version::TWO,
-            lock_time: bitcoin::absolute::LockTime::ZERO,
+            lock_time,
             input: vec![TxIn {
                 previous_output: outpoint,
                 script_sig: ScriptBuf::new(),
@@ -1446,6 +1510,26 @@ mod tests {
         .unwrap()
     }
 
+    fn regtest_coin(coin: &serde_json::Value) -> (OutPoint, u64) {
+        let outpoint = OutPoint::new(
+            bitcoin::Txid::from_str(coin["txid"].as_str().unwrap()).unwrap(),
+            coin["vout"].as_u64().unwrap().try_into().unwrap(),
+        );
+        let sats = Amount::from_str_in(&coin["amount"].to_string(), bitcoin::Denomination::Bitcoin)
+            .unwrap()
+            .to_sat();
+        (outpoint, sats)
+    }
+
+    fn stored_state(state: &BridgeState, id: i64) -> String {
+        list(state)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .state
+    }
+
     #[tokio::test]
     #[ignore = "requires a funded Bitcoin Core 30+ regtest wallet; run scripts/regtest-integration.sh"]
     #[allow(
@@ -1466,14 +1550,7 @@ mod tests {
         let coin = unspent
             .first()
             .expect("regtest runner must fund the wallet");
-        let outpoint = OutPoint::new(
-            bitcoin::Txid::from_str(coin["txid"].as_str().unwrap()).unwrap(),
-            coin["vout"].as_u64().unwrap().try_into().unwrap(),
-        );
-        let input_sats =
-            Amount::from_str_in(&coin["amount"].to_string(), bitcoin::Denomination::Bitcoin)
-                .unwrap()
-                .to_sat();
+        let (outpoint, input_sats) = regtest_coin(coin);
         let destination: String = core_rpc(
             &state,
             "getnewaddress",
@@ -1487,12 +1564,33 @@ mod tests {
             .unwrap()
             .script_pubkey();
 
-        let primary =
-            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 10_000).await;
-        let replacement =
-            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 20_000).await;
-        let cancel =
-            signed_regtest_transaction(&state, outpoint, &destination, input_sats, 30_000).await;
+        let primary = signed_regtest_transaction(
+            &state,
+            outpoint,
+            &destination,
+            input_sats,
+            10_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let replacement = signed_regtest_transaction(
+            &state,
+            outpoint,
+            &destination,
+            input_sats,
+            20_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let cancel = signed_regtest_transaction(
+            &state,
+            outpoint,
+            &destination,
+            input_sats,
+            30_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
         let primary_id = insert_schedule(&path, "primary", &primary, "scheduled");
         let replacement_id = insert_schedule(&path, "replacement", &replacement, "scheduled");
         let _cancel_id = insert_schedule(&path, "cancel", &cancel, "scheduled");
@@ -1566,6 +1664,222 @@ mod tests {
                 .all(|event| !event.message.contains(&outpoint.txid.to_string()))
         );
         drop(restarted);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a funded Bitcoin Core 30+ regtest wallet; run scripts/regtest-integration.sh"]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "single chronological external-node scenario"
+    )]
+    async fn real_core_cancel_missed_window_and_external_spend() {
+        let rpc_url = std::env::var("ONO_REGTEST_RPC_URL")
+            .expect("ONO_REGTEST_RPC_URL must identify the funded test wallet RPC endpoint");
+        let path = std::env::temp_dir().join(format!("ono-core-cases-{}.sqlite", random_hex(8)));
+        initialize_database(&path).unwrap();
+        let state = test_state(path.clone(), Some(rpc_url));
+        let destination: String = core_rpc(
+            &state,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-cases", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let destination = bitcoin::Address::from_str(&destination)
+            .unwrap()
+            .require_network(bitcoin::Network::Regtest)
+            .unwrap()
+            .script_pubkey();
+        let height: u32 = core_rpc(&state, "getblockcount", serde_json::json!([]))
+            .await
+            .unwrap();
+        let unspent: Vec<serde_json::Value> =
+            core_rpc(&state, "listunspent", serde_json::json!([1]))
+                .await
+                .unwrap();
+        assert!(
+            unspent.len() >= 4,
+            "regtest runner must provide four mature coins"
+        );
+
+        let (cancel_outpoint, cancel_sats) = regtest_coin(&unspent[0]);
+        let cancel_lock = bitcoin::absolute::LockTime::from_height(height).unwrap();
+        let primary = signed_regtest_transaction(
+            &state,
+            cancel_outpoint,
+            &destination,
+            cancel_sats,
+            10_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let replacement = signed_regtest_transaction(
+            &state,
+            cancel_outpoint,
+            &destination,
+            cancel_sats,
+            20_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let cancel = signed_regtest_transaction(
+            &state,
+            cancel_outpoint,
+            &destination,
+            cancel_sats,
+            30_000,
+            cancel_lock,
+        )
+        .await;
+        let primary_id = insert_schedule(&path, "primary", &primary, "scheduled");
+        let replacement_id = insert_schedule(&path, "replacement", &replacement, "scheduled");
+        let cancel_id = insert_schedule(&path, "cancel", &cancel, "scheduled");
+        broadcast_schedule(&state, cancel_id).await.unwrap();
+        let mining_address: String = core_rpc(
+            &state,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-cancel-mining", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let _: Vec<String> = core_rpc(
+            &state,
+            "generatetoaddress",
+            serde_json::json!([1, mining_address]),
+        )
+        .await
+        .unwrap();
+        monitor_broadcast_confirmation(&state, cancel_id)
+            .await
+            .unwrap();
+        assert_eq!(stored_state(&state, cancel_id), "confirmed");
+        assert_eq!(stored_state(&state, primary_id), "halted");
+        assert_eq!(stored_state(&state, replacement_id), "halted");
+
+        let (missed_outpoint, missed_sats) = regtest_coin(&unspent[1]);
+        let missed = signed_regtest_transaction(
+            &state,
+            missed_outpoint,
+            &destination,
+            missed_sats,
+            10_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let missed_id = insert_schedule(&path, "primary", &missed, "scheduled");
+        scheduler_tick(&state).await.unwrap();
+        assert_eq!(stored_state(&state, missed_id), "missed");
+
+        let (primary_outpoint, primary_sats) = regtest_coin(&unspent[3]);
+        let confirming_primary = signed_regtest_transaction(
+            &state,
+            primary_outpoint,
+            &destination,
+            primary_sats,
+            10_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let confirming_sibling = signed_regtest_transaction(
+            &state,
+            primary_outpoint,
+            &destination,
+            primary_sats,
+            20_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let confirming_primary_id =
+            insert_schedule(&path, "primary", &confirming_primary, "scheduled");
+        let confirming_sibling_id =
+            insert_schedule(&path, "replacement", &confirming_sibling, "scheduled");
+        broadcast_schedule(&state, confirming_primary_id)
+            .await
+            .unwrap();
+        let mining_address: String = core_rpc(
+            &state,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-primary-mining", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let _: Vec<String> = core_rpc(
+            &state,
+            "generatetoaddress",
+            serde_json::json!([1, mining_address]),
+        )
+        .await
+        .unwrap();
+        monitor_broadcast_confirmation(&state, confirming_primary_id)
+            .await
+            .unwrap();
+        assert_eq!(stored_state(&state, confirming_primary_id), "confirmed");
+        assert_eq!(stored_state(&state, confirming_sibling_id), "halted");
+
+        let (external_outpoint, external_sats) = regtest_coin(&unspent[2]);
+        let scheduled = signed_regtest_transaction(
+            &state,
+            external_outpoint,
+            &destination,
+            external_sats,
+            10_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let sibling = signed_regtest_transaction(
+            &state,
+            external_outpoint,
+            &destination,
+            external_sats,
+            20_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let external = signed_regtest_transaction(
+            &state,
+            external_outpoint,
+            &destination,
+            external_sats,
+            40_000,
+            bitcoin::absolute::LockTime::ZERO,
+        )
+        .await;
+        let scheduled_id = insert_schedule(&path, "primary", &scheduled, "scheduled");
+        let sibling_id = insert_schedule(&path, "cancel", &sibling, "scheduled");
+        let _: String = core_rpc(
+            &state,
+            "sendrawtransaction",
+            serde_json::json!([hex::encode(bitcoin::consensus::serialize(&external))]),
+        )
+        .await
+        .unwrap();
+        let mining_address: String = core_rpc(
+            &state,
+            "getnewaddress",
+            serde_json::json!(["ono-regtest-external-mining", "bech32"]),
+        )
+        .await
+        .unwrap();
+        let _: Vec<String> = core_rpc(
+            &state,
+            "generatetoaddress",
+            serde_json::json!([1, mining_address]),
+        )
+        .await
+        .unwrap();
+        assert!(broadcast_schedule(&state, scheduled_id).await.is_err());
+        assert_eq!(stored_state(&state, scheduled_id), "halted");
+        assert_eq!(stored_state(&state, sibling_id), "halted");
+
+        let events = events_tail(&state, &serde_json::json!({})).unwrap();
+        for kind in ["broadcast.confirmed", "schedule.missed", "bundle.halted"] {
+            assert!(
+                events.iter().any(|event| event.kind == kind),
+                "missing {kind}"
+            );
+        }
+        drop(state);
         std::fs::remove_file(path).unwrap();
     }
 

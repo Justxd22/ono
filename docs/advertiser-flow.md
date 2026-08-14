@@ -114,6 +114,9 @@ locktime-valid cancel at `epoch_start + 2`. Before every broadcast it refreshes 
 and checks for a conflict confirmation. Because all three spend the same inputs, a confirmed
 member halts the rest; mempool replacement remains subject to node policy. Both the reviewed
 PSBT and signed transaction are independently matched by the bridge before persistence.
+If the bridge first observes a primary or replacement after its exact trigger height, it marks
+that burn transaction Missed and never broadcasts it. A cancel remains eligible after its
+locktime because it contains no ONO burn.
 
 ## 11. Monitor
 

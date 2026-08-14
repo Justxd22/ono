@@ -19,6 +19,8 @@ export function App() {
   const [studio, setStudio] = useState(false);
   const [privacy, setPrivacy] = useState(true);
   const [selected, setSelected] = useState<BoardEntry>();
+  const [identityFilter, setIdentityFilter] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const scanner = useScanner();
   const live =
     scanner.status === 'ready'
@@ -28,7 +30,12 @@ export function App() {
         : scanner.previous;
   const scopeKey = scopeKeys[scope];
   const board = useMemo(() => (live ? boardForScope(live, scopeKey) : []), [live, scopeKey]);
-  const rows = board.map((entry) =>
+  const filteredBoard = useMemo(() => {
+    const query = identityFilter.trim().toLowerCase();
+    return query ? board.filter((entry) => hex(entry.onion_key).includes(query)) : board;
+  }, [board, identityFilter]);
+  const visibleBoard = showAll ? filteredBoard : filteredBoard.slice(0, 50);
+  const rows = visibleBoard.map((entry) =>
     presentEntry(entry, live?.snapshot.tip.height ?? 0, live?.safetyEntries ?? []),
   );
   const epoch = live?.snapshot.epochs[scopeKey];
@@ -140,7 +147,10 @@ export function App() {
                   role="tab"
                   aria-selected={scope === item}
                   key={item}
-                  onClick={() => setScope(item)}
+                  onClick={() => {
+                    setScope(item);
+                    setShowAll(false);
+                  }}
                 >
                   {item}
                   <small>
@@ -193,6 +203,21 @@ export function App() {
               </div>
               <p>Sorted by exact sats burned in this epoch</p>
             </section>
+            <div className="board-tools">
+              <label>
+                <span className="label">FILTER ONION IDENTITY KEY</span>
+                <input
+                  value={identityFilter}
+                  onChange={(event) => setIdentityFilter(event.target.value)}
+                  placeholder="lowercase hex prefix"
+                  spellCheck={false}
+                  inputMode="text"
+                />
+              </label>
+              <span className="label">
+                SHOWING {rows.length.toLocaleString()} OF {filteredBoard.length.toLocaleString()}
+              </span>
+            </div>
             <div className="podium">
               {rows.slice(0, 3).map((row, index) => (
                 <Panel className={`rank-card rank-${index + 1}`} key={row.key}>
@@ -232,7 +257,7 @@ export function App() {
                   <button
                     className="proof"
                     aria-label={`View proof for ${row.key}`}
-                    onClick={() => setSelected(board[index])}
+                    onClick={() => setSelected(visibleBoard[index])}
                   >
                     VIEW PROOF →
                   </button>
@@ -246,6 +271,13 @@ export function App() {
               {scanner.status !== 'loading' && rows.length === 0 && (
                 <div className="board-state">
                   No valid ONO records were found in the current {scope.toLowerCase()} slots.
+                </div>
+              )}
+              {!showAll && filteredBoard.length > 50 && (
+                <div className="board-state">
+                  <Button onClick={() => setShowAll(true)}>
+                    SHOW ALL {filteredBoard.length.toLocaleString()} LOCALLY VERIFIED ROWS
+                  </Button>
                 </div>
               )}
             </Panel>
@@ -264,6 +296,10 @@ export function App() {
             )
           }
           safety={safetyForEntry(selected, live.safetyEntries)}
+          agreeingSources={
+            live.snapshot.blocks.find((block) => block.height === selected.latest_position.height)
+              ?.agreeingSourceIds ?? []
+          }
           onClose={() => setSelected(undefined)}
         />
       )}
@@ -299,4 +335,8 @@ function safetyForEntry(entry: BoardEntry, safetyEntries: SafetyEntry[]): Safety
   return safetyEntries.filter(
     (item) => item.onionKey === onionKey || item.manifestHash === manifestHash,
   );
+}
+
+function hex(bytes: number[]): string {
+  return bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

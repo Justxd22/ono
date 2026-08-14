@@ -20,6 +20,7 @@ export function ProofDialog({
   allowCreative,
   onClose,
   safety,
+  agreeingSources,
 }: {
   entry: BoardEntry;
   tip: number;
@@ -27,6 +28,7 @@ export function ProofDialog({
   allowCreative: boolean;
   onClose: () => void;
   safety: SafetyEntry[];
+  agreeingSources: string[];
 }) {
   const dialog = useRef<HTMLElement>(null);
   const [manifest, setManifest] = useState<ManifestValue>();
@@ -352,6 +354,12 @@ export function ProofDialog({
           </dd>
           <dt>Contributions</dt>
           <dd>{entry.contribution_count}</dd>
+          <dt>Block-hash quorum</dt>
+          <dd>
+            {agreeingSources.length > 0
+              ? agreeingSources.join(', ')
+              : 'Source identities unavailable in cached snapshot'}
+          </dd>
         </dl>
         <div className="warning">
           These facts prove a qualifying burn and ad-key signature. They do not prove safety,

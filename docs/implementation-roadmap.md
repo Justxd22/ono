@@ -4,6 +4,34 @@ Work packets are dependency ordered. A coding agent takes one packet, reads its 
 documents, implements acceptance criteria, and leaves the workspace green. Parallel work
 is permitted only where dependencies no longer overlap.
 
+## Current implementation status
+
+This table is the handoff source of truth for the Signet alpha. “Partial” means the safe core
+path exists but one or more acceptance items listed below still require implementation or
+operational evidence.
+
+| Packet | Status   | Remaining work                                                          |
+| ------ | -------- | ----------------------------------------------------------------------- |
+| P0.1   | Complete | —                                                                       |
+| P0.2   | Complete | —                                                                       |
+| P1.1   | Complete | —                                                                       |
+| P1.2   | Partial  | Expand fuzz/property and golden-vector corpus                           |
+| P1.3   | Partial  | Browser native/WASM parity runner and cooperative worker cancellation   |
+| P2.1   | Partial  | Broaden deterministic failure/reorg fixtures                            |
+| P2.2   | Complete | —                                                                       |
+| P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                        |
+| P2.4   | Partial  | Isolated raster-media rendering; v1 text creative is complete           |
+| P3.1   | Complete | —                                                                       |
+| P3.2   | Partial  | Bitcoin Core regtest replacement scenarios                              |
+| P3.3   | Partial  | Animated UR PSBT transport; Base64/file and direct wallets are complete |
+| P3.4   | Partial  | Conflict monitoring/event UI and restart scenario coverage              |
+| P4.1   | Complete | Operational load/abuse testing                                          |
+| P4.2   | Partial  | Retention scrub/eviction operations                                     |
+| P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills      |
+| P5.1   | External | 30-day/100-bundle Signet soak evidence                                  |
+| P5.2   | External | Independent security review and finding resolution                      |
+| P5.3   | Blocked  | Requires P5.1 and P5.2; mainnet creation remains disabled               |
+
 ## Phase 0 — contracts and repository
 
 ### P0.1 Documentation baseline — complete
@@ -11,7 +39,7 @@ is permitted only where dependencies no longer overlap.
 Deliver repository contracts, normative specifications, design, risks, and ADRs. Cross-link
 constants and ensure no unresolved product choice blocks scaffolding.
 
-### P0.2 Workspace scaffold
+### P0.2 Workspace scaffold — complete
 
 Create pinned pnpm/Cargo workspaces, root scripts, formatter/linter configs, devcontainer,
 CI skeleton, license full text, dependency policy, and placeholder packages. Acceptance:
@@ -19,99 +47,99 @@ clean install; hello-world native/WASM/web builds; all root quality commands exe
 
 ## Phase 1 — canonical protocol
 
-### P1.1 Primitive formats
+### P1.1 Primitive formats — complete
 
 Implement network/scope constants, activation-relative epochs/slots, onion v3 encoding,
 record encode/strict parse/signature, manifest/delegation canonical CBOR, typed errors, and
 golden/negative/property tests in `ono-protocol`.
 
-### P1.2 Block validity and ranking
+### P1.2 Block validity and ranking — partial
 
 Parse raw blocks, bind output value, validate positions, deduplicate, aggregate, order,
 select creative, and handle checked overflow/reorg snapshots. Acceptance: full protocol
 vectors and fuzz-smoke pass without panics.
 
-### P1.3 WASM worker
+### P1.3 WASM worker — partial
 
 Expose thin bindings, structured clone-safe types, cancellation/generation handling, and
 native/WASM parity runner. Acceptance: byte-identical vector results in supported browsers.
 
 ## Phase 2 — independent explorer
 
-### P2.1 Sources and header chain
+### P2.1 Sources and header chain — partial
 
 Implement official/Esplora adapters, 2-of-3 coordinator, pinned checkpoints, header PoW/
 difficulty/linkage, raw-block/Merkle checks, aborts/limits, and fault diagnostics.
 
-### P2.2 Persistence and scan engine
+### P2.2 Persistence and scan engine — complete
 
 Version Dexie schemas, compute/deduplicate eight-slot set, atomic snapshots, bounded caches,
 offline/frozen state, reorg rollback, and previous-epoch on-demand scan.
 
-### P2.3 Observatory UI
+### P2.3 Observatory UI — partial
 
 Implement tokens, fonts, logo, routes, board/detail/proof views, source/privacy controls,
 top three, filters, responsive cards, accessibility, i18n shell, and state stories.
 
-### P2.4 Creative and delegation
+### P2.4 Creative and delegation — partial
 
 Implement explicit privacy consent, hash fetch/validation, media isolation, identicons,
 on-demand bridge/Tor delegation verification, 24-hour observations, and safety warnings.
 
 ## Phase 3 — advertiser tooling
 
-### P3.1 Native key/content CLI
+### P3.1 Native key/content CLI — complete
 
 Implement `ono key`, `manifest`, `well-known`, and `verify`; encrypted bundle format and
 secret handling; deterministic files suitable for onion hosting.
 
-### P3.2 Transaction engine
+### P3.2 Transaction engine — partial
 
 Implement UTXO model, safe selection, exact burn record, three-conflict bundle, PSBT v0,
 semantic review/finalization validation, fee caps, and regtest replacement scenarios.
 
-### P3.3 Wallet adapters and studio
+### P3.3 Wallet adapters and studio — partial
 
 Build portable exports/imports and capability-isolated Xverse/Leather/UniSat adapters,
 then the full resumable studio and mandatory acknowledgements.
 
-### P3.4 Bridge and scheduler
+### P3.4 Bridge and scheduler — partial
 
 Implement pairing, narrow RPC, Core/Tor transports, mode-0600 SQLite, restart-safe height
 scheduler, conflict monitoring, and redacted event UI.
 
 ## Phase 4 — official infrastructure
 
-### P4.1 Raw-chain gateway
+### P4.1 Raw-chain gateway — complete
 
 Implement bounded Core-backed endpoints, burn-aware broadcast, caching/CORS/rate limits,
 and statelessness tests proving no ad list/index exists.
 
-### P4.2 Content store and signed policy
+### P4.2 Content store and signed policy — partial
 
 Implement one-confirmation/challenge upload, hash store/retention, signed endpoint registry,
 safety-list warning model, sequence/expiry/rollback protection, and recovery keys.
 
-### P4.3 Packaging and operations
+### P4.3 Packaging and operations — partial
 
 OCI/static builds, Compose, Caddy/nginx examples, onion deployment, SBOM, signatures,
 provenance, reproducibility, backups, restore and incident runbooks.
 
 ## Phase 5 — release gates
 
-### P5.1 Signet alpha and soak
+### P5.1 Signet alpha and soak — external gate
 
 Operate end-to-end on Signet, exercise every scope and failure/recovery path, collect only
 aggregate/manual evidence, and meet minimum 30 days/100 complete bundles unless a release
 ADR strengthens the threshold.
 
-### P5.2 Independent security review
+### P5.2 Independent security review — external gate
 
 Review protocol, Core/header verification, WASM boundary, transaction loss scenarios,
 wallet adapters, bridge, Tor, content, supply chain, and deployment. Resolve all critical/
 high findings and publish an appropriate report/advisory summary.
 
-### P5.3 Mainnet observation and creator release
+### P5.3 Mainnet observation and creator release — blocked by gates
 
 Enable observation at activation when safe. Enable mainnet creation only after P5.1 and
 P5.2, with signed release evidence, user warnings, checkpoint validation, and rollback drill.

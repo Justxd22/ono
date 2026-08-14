@@ -54,11 +54,12 @@ worker results from overwriting newer state.
 
 ## Persistence
 
-IndexedDB stores versioned public data: verified headers/checkpoints, raw-block cache with
-bounded eviction, parsed observations, board snapshots, manifests by hash, content-consent
-choice, source health, and delegation observations with a 24-hour timestamp. It stores no
-wallet secrets or onion secret keys. “Clear local data” deletes all stores and unregisters
-the service worker.
+IndexedDB stores versioned public data: atomic board snapshots (including their verified
+header proof), a 32-entry raw-block cache with oldest-first eviction, manifests by hash,
+advertiser drafts, signed-policy rollback floors, content-consent choice, and delegation
+observations with a 24-hour timestamp. Hash-addressed bytes are cryptographically reverified
+when read. It stores no wallet secrets or onion secret keys. “Clear local data” deletes all
+stores, Cache Storage entries, and service-worker registrations.
 
 The bridge stores only paired origins, signed transaction bundles, public manifest blobs,
 schedules, and redacted events in a mode-0600 SQLite database. Secret ad-key bundles are

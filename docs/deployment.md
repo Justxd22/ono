@@ -103,9 +103,26 @@ Rollback serves a previously signed compatible build/config. Never roll protocol
 back across activation. Database migrations require tested backups; static deployment
 rollback cannot silently reuse an incompatible IndexedDB schema.
 
+`pnpm package:static` creates `dist/ono-web.tar.gz` and its SHA-256 using the commit timestamp,
+sorted paths, normalized ownership, and stripped filesystem timestamps. `pnpm
+check:reproducible` builds that archive twice and requires byte equality. The tag/manual Release
+integrity workflow repeats the check, generates an SPDX JSON SBOM from both Cargo and pnpm
+dependency graphs, and emits GitHub/Sigstore provenance plus SBOM attestations bound to the exact
+archive digest. Downloaded artifacts can be checked with `sha256sum --check` and `gh attestation
+verify`; release signing remains a separate offline maintainer step.
+
 ## Backups and disaster recovery
 
 Back up onion service keys, signing keys (offline where applicable), content blobs/metadata,
 and minimal infrastructure config. The gateway has no ad index to back up; Core can be
 rebuilt. Quarterly restore drills verify content hashes and key access. Compromise response
 follows `security-privacy.md` and uses an offline recovery signing key.
+
+Stop public mutation during a production snapshot, then run
+`scripts/backup-restore-drill.sh CONTENT_DIRECTORY BRIDGE_SQLITE` from a host with GNU tar,
+`sha256sum`, and `sqlite3`. The drill uses SQLite's online backup operation (so WAL contents are
+included), archives the content tree, restores into a fresh mode-0700 temporary directory, checks
+every archived byte, runs SQLite `PRAGMA integrity_check`, and verifies each top-level content
+blob against its hash filename. The drill intentionally excludes onion and release signing keys:
+those require a separate offline encrypted-key ceremony and access test, never a general-purpose
+script argument or CI secret.

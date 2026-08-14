@@ -29,6 +29,7 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.127 --locked
       - run: pnpm build:wasm
       - run: git diff --exit-code -- apps/web/src/ono-wasm
+      - run: pnpm check:reproducible
       - run: pnpm check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 

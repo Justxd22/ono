@@ -30,7 +30,7 @@ body {
   position: fixed;
   z-index: 100;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   padding: 10px 14px;
   color: var(--canvas);
   background: var(--acid);
@@ -121,6 +121,17 @@ button {
   display: flex;
   gap: 8px;
 }
+.locale-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.locale-picker select {
+  color: inherit;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 7px 9px;
+}
 .ono-button {
   border: 1px solid var(--line);
   background: var(--surface);
@@ -160,7 +171,7 @@ main {
   text-transform: uppercase;
 }
 .hero .pulse {
-  margin-right: 10px;
+  margin-inline-end: 10px;
   animation: pulse 2s steps(2, end) infinite;
 }
 h1,
@@ -187,7 +198,7 @@ h1 span {
   max-width: 650px;
 }
 .warning {
-  border-left: 2px solid var(--crimson);
+  border-inline-start: 2px solid var(--crimson);
   background: rgba(255, 77, 109, 0.07);
   color: #ffc4cf;
   padding: 12px 16px;
@@ -204,9 +215,9 @@ h1 span {
 .scope-tabs button {
   background: var(--surface);
   border: 0;
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
   padding: 18px;
-  text-align: left;
+  text-align: start;
   font:
     26px 'Jersey 10',
     sans-serif;
@@ -304,7 +315,7 @@ h1 span {
   color: var(--violet);
   font: 12px 'IBM Plex Mono';
   cursor: pointer;
-  text-align: left;
+  text-align: start;
 }
 .board-heading {
   display: flex;
@@ -341,7 +352,7 @@ h1 span {
   font: 58px 'Jersey 10';
   color: var(--ember);
   position: absolute;
-  right: 18px;
+  inset-inline-end: 18px;
   top: 12px;
 }
 .identicon {
@@ -386,7 +397,7 @@ h1 span {
   text-align: center;
 }
 .board-state .pulse {
-  margin-right: 10px;
+  margin-inline-end: 10px;
 }
 .table-head,
 .row {
@@ -473,7 +484,7 @@ h1 span {
 }
 .steps span {
   font: 11px 'IBM Plex Mono';
-  margin-left: 8px;
+  margin-inline-start: 8px;
 }
 .steps .current {
   color: var(--cyan);
@@ -620,7 +631,7 @@ h1 span {
 }
 .exports .ono-button {
   margin-top: 0;
-  text-align: left;
+  text-align: start;
 }
 .form-panel .ono-button {
   margin-top: 24px;
@@ -796,7 +807,7 @@ footer {
   margin: 0 0 22px;
 }
 .manifest-preview {
-  border-left: 2px solid var(--violet);
+  border-inline-start: 2px solid var(--violet);
   background: var(--raised);
   padding: 18px;
   margin: 18px 0;
@@ -868,6 +879,13 @@ footer {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.row strong,
+.row-rank,
+.burn,
+.proof-bytes dd {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
 @keyframes pulse {
   50% {
     opacity: 0.3;
@@ -881,6 +899,9 @@ footer {
   }
 }
 @media (max-width: 800px) {
+  .locale-picker .label {
+    display: none;
+  }
   .network .muted {
     display: none;
   }
@@ -900,7 +921,7 @@ footer {
     grid-template-columns: 1fr 1fr;
   }
   .scope-tabs button:nth-child(2) {
-    border-right: 0;
+    border-inline-end: 0;
   }
   .scope-tabs button:nth-child(-n + 2) {
     border-bottom: 1px solid var(--line);
@@ -938,7 +959,7 @@ footer {
   }
   .proof {
     grid-column: 3/5;
-    text-align: left;
+    text-align: start;
     padding: 8px 0;
   }
   .studio-grid {
@@ -969,5 +990,10 @@ footer {
   }
   .proof-bytes {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 520px) {
+  .network {
+    display: none;
   }
 }

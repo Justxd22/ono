@@ -5,6 +5,8 @@ import { Studio } from './Studio';
 import { ProofDialog } from './ProofDialog';
 import { clearAllLocalData, loadPreference, savePreference } from './db';
 import { ParityDialog } from './ParityDialog';
+import { useTranslation } from 'react-i18next';
+import { isAppLocale, type AppLocale } from './i18n';
 
 type Scope = 'Hourly' | 'Daily' | 'Weekly' | 'Monthly';
 const scopes: Scope[] = ['Hourly', 'Daily', 'Weekly', 'Monthly'];
@@ -17,6 +19,7 @@ const scopeKeys = {
 const scopePeriods = { hourly: 6, daily: 144, weekly: 1_008, monthly: 4_320 } as const;
 
 export function App() {
+  const { t, i18n } = useTranslation();
   const [scope, setScope] = useState<Scope>('Weekly');
   const [studio, setStudio] = useState(false);
   const [privacy, setPrivacy] = useState(true);
@@ -53,7 +56,23 @@ export function App() {
     void loadPreference('creative-mode').then((value) => {
       if (value === 'visual') setPrivacy(false);
     });
+    void loadPreference('locale').then((value) => {
+      if (isAppLocale(value)) void i18n.changeLanguage(value);
+    });
   }, []);
+
+  useEffect(() => {
+    const locale: AppLocale = i18n.language === 'ar' ? 'ar' : 'en';
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    const skip = document.querySelector<HTMLElement>('.skip-link');
+    if (skip) skip.textContent = t('skip');
+  }, [i18n.language, t]);
+
+  function changeLocale(locale: AppLocale) {
+    void savePreference('locale', locale);
+    void i18n.changeLanguage(locale);
+  }
 
   function togglePrivacy() {
     setPrivacy((current) => {
@@ -64,12 +83,7 @@ export function App() {
   }
 
   async function clearLocalData() {
-    if (
-      !window.confirm(
-        'Delete all ONO drafts, cached proofs, preferences, and rollback floors from this browser?',
-      )
-    )
-      return;
+    if (!window.confirm(t('clearConfirm'))) return;
     await clearAllLocalData();
     window.location.reload();
   }
@@ -93,21 +107,31 @@ export function App() {
                   : 'scanning'
             }
           />
-          <span>{live?.snapshot.network.toUpperCase() ?? 'CONNECTING'}</span>
+          <span>{live?.snapshot.network.toUpperCase() ?? t('connecting')}</span>
           <span className="muted">
             {scanner.status === 'ready'
-              ? 'QUORUM VERIFIED'
+              ? t('quorumVerified')
               : scanner.status === 'frozen'
-                ? 'QUORUM LOST'
-                : 'SCANNING'}
+                ? t('quorumLost')
+                : t('scanning')}
           </span>
         </div>
-        <nav aria-label="Primary">
+        <label className="locale-picker">
+          <span className="label">{t('locale')}</span>
+          <select
+            value={i18n.language === 'ar' ? 'ar' : 'en'}
+            onChange={(event) => changeLocale(event.target.value as AppLocale)}
+          >
+            <option value="en">EN</option>
+            <option value="ar">العربية</option>
+          </select>
+        </label>
+        <nav aria-label={t('primary')}>
           <Button className={!studio ? 'active' : ''} onClick={() => setStudio(false)}>
-            OBSERVE
+            {t('observe')}
           </Button>
           <Button className={studio ? 'active' : ''} onClick={() => setStudio(true)}>
-            ADVERTISE
+            {t('advertise')}
           </Button>
         </nav>
       </header>
@@ -119,38 +143,29 @@ export function App() {
           <>
             <section className="hero">
               <p className="eyebrow">
-                <span className="pulse" /> BITCOIN-BACKED ADVERTISING OBSERVATORY
+                <span className="pulse" /> {t('heroEyebrow')}
               </p>
               <h1>
-                The burn is
+                {t('heroLine1')}
                 <br />
-                <span>the signal.</span>
+                <span>{t('heroLine2')}</span>
               </h1>
-              <p className="lede">
-                No accounts. No curator. Your browser reconstructs the board from qualifying Bitcoin
-                blocks.
-              </p>
-              <div className="warning">
-                Burn ranks advertising spend. It does not prove safety, legality, legitimacy, or
-                ownership.
-              </div>
+              <p className="lede">{t('heroLede')}</p>
+              <div className="warning">{t('burnWarning')}</div>
               {scanner.status === 'frozen' && (
                 <div className="warning">
-                  <strong>VERIFICATION FROZEN.</strong> {scanner.error}
-                  {scanner.previous
-                    ? ' Showing the last verified snapshot.'
-                    : ' No board is displayed.'}
+                  <strong>{t('verificationFrozen')}</strong> {scanner.error}
+                  {scanner.previous ? ` ${t('lastSnapshot')}` : ` ${t('noBoard')}`}
                 </div>
               )}
               {scanner.status === 'ready' && scanner.chainTransition === 'reorg' && (
                 <div className="warning">
-                  <strong>CHAIN REORGANIZATION OBSERVED.</strong> Orphaned observations were removed
-                  and every board was recomputed from the new verified slot blocks.
+                  <strong>{t('reorgObserved')}</strong> {t('reorgDetail')}
                 </div>
               )}
             </section>
 
-            <div className="scope-tabs" role="tablist" aria-label="Advertisement scope">
+            <div className="scope-tabs" role="tablist" aria-label={t('scopeLabel')}>
               {scopes.map((item) => (
                 <button
                   role="tab"
@@ -162,7 +177,7 @@ export function App() {
                     setViewHistorical(false);
                   }}
                 >
-                  {item}
+                  {t(scopeKeys[item])}
                   <small>
                     {item === 'Hourly'
                       ? '6'
@@ -171,7 +186,7 @@ export function App() {
                         : item === 'Weekly'
                           ? '1,008'
                           : '4,320'}{' '}
-                    blocks
+                    {t('blocks')}
                   </small>
                 </button>
               ))}
@@ -180,7 +195,7 @@ export function App() {
             <Panel className="scan-rail">
               <div>
                 <span className="label">
-                  {historyMatches ? 'HISTORICAL EPOCH' : 'CURRENT EPOCH'}
+                  {historyMatches ? t('historicalEpoch') : t('currentEpoch')}
                 </span>
                 <strong>{epoch === undefined ? '—' : `#${epoch.toLocaleString()}`}</strong>
               </div>
@@ -193,30 +208,32 @@ export function App() {
                 </span>
               </div>
               <div>
-                <span className="label">CHAIN TIP</span>
+                <span className="label">{t('chainTip')}</span>
                 <strong>{live ? `#${live.snapshot.tip.height.toLocaleString()}` : '—'}</strong>
               </div>
               <div>
-                <span className="label">CREATIVE</span>
+                <span className="label">{t('creative')}</span>
                 <button className="text-button" onClick={togglePrivacy}>
-                  {privacy ? 'PRIVACY MODE' : 'VISUAL MODE'}
+                  {privacy ? t('privacyMode') : t('visualMode')}
                 </button>
               </div>
               <div>
-                <span className="label">VERIFIED</span>
+                <span className="label">{t('verified')}</span>
                 <strong>{live ? new Date(live.verifiedAt).toLocaleTimeString() : '—'}</strong>
               </div>
             </Panel>
 
             <section className="board-heading">
               <div>
-                <p className="eyebrow">LIVE BOARD / {scope.toUpperCase()}</p>
-                <h2>Observed burns</h2>
+                <p className="eyebrow">
+                  {t('liveBoard')} / {t(scopeKey)}
+                </p>
+                <h2>{t('observedBurns')}</h2>
               </div>
               <div className="history-actions">
-                <p>Sorted by exact sats burned in this epoch</p>
+                <p>{t('sortedBurns')}</p>
                 {viewHistorical ? (
-                  <Button onClick={() => setViewHistorical(false)}>RETURN TO CURRENT EPOCH</Button>
+                  <Button onClick={() => setViewHistorical(false)}>{t('returnCurrent')}</Button>
                 ) : (
                   <Button
                     disabled={!live || scanner.historical.status === 'loading'}
@@ -228,35 +245,36 @@ export function App() {
                     }}
                   >
                     {scanner.historical.status === 'loading'
-                      ? 'VERIFYING PREVIOUS EPOCH…'
-                      : 'LOAD PREVIOUS EPOCH'}
+                      ? t('verifyPrevious')
+                      : t('loadPrevious')}
                   </Button>
                 )}
               </div>
             </section>
             {viewHistorical && scanner.historical.status === 'loading' && (
-              <div className="warning">
-                Fetching and locally verifying the previous epoch slots.
-              </div>
+              <div className="warning">{t('fetchingPrevious')}</div>
             )}
             {viewHistorical && scanner.historical.status === 'error' && (
               <div className="warning">
-                <strong>HISTORICAL SCAN FAILED.</strong> {scanner.historical.error}
+                <strong>{t('historicalFailed')}</strong> {scanner.historical.error}
               </div>
             )}
             <div className="board-tools">
               <label>
-                <span className="label">FILTER ONION IDENTITY KEY</span>
+                <span className="label">{t('filterIdentity')}</span>
                 <input
                   value={identityFilter}
                   onChange={(event) => setIdentityFilter(event.target.value)}
-                  placeholder="lowercase hex prefix"
+                  placeholder={t('filterPlaceholder')}
                   spellCheck={false}
                   inputMode="text"
                 />
               </label>
               <span className="label">
-                SHOWING {rows.length.toLocaleString()} OF {filteredBoard.length.toLocaleString()}
+                {t('showing', {
+                  shown: rows.length.toLocaleString(),
+                  total: filteredBoard.length.toLocaleString(),
+                })}
               </span>
             </div>
             <div className="podium">
@@ -266,7 +284,7 @@ export function App() {
                   <div className="identicon">{privacy ? '▒' : '◉'}</div>
                   <h3>{row.key}</h3>
                   <p>
-                    {row.burn.toLocaleString()} <small>SATS</small>
+                    {row.burn.toLocaleString()} <small>{t('sats')}</small>
                   </p>
                   <span className={`badge ${row.status.toLowerCase()}`}>{row.status}</span>
                 </Panel>
@@ -274,9 +292,9 @@ export function App() {
             </div>
             <Panel className="table-panel">
               <div className="table-head">
-                <span>RANK / SERVICE</span>
-                <span>BURN</span>
-                <span>EVIDENCE</span>
+                <span>{t('rankService')}</span>
+                <span>{t('burn')}</span>
+                <span>{t('evidence')}</span>
               </div>
               {rows.map((row, index) => (
                 <article className="row" key={row.key}>
@@ -284,23 +302,27 @@ export function App() {
                   <span className="mini-identicon">▒</span>
                   <div>
                     <strong>{row.key}</strong>
-                    <small>IDENTITY {row.key}</small>
+                    <small>
+                      {t('identity')} {row.key}
+                    </small>
                   </div>
                   <div className="burn">
                     {row.burn.toLocaleString()}
-                    <small>SATS</small>
+                    <small>{t('sats')}</small>
                   </div>
                   <div className="evidence">
-                    <span className={`badge ${row.status.toLowerCase()}`}>{row.status}</span>
-                    {row.safety.length > 0 && <small>SAFETY LIST WARNING</small>}
-                    <small>{row.confirmations} CONFIRMATIONS</small>
+                    <span className={`badge ${row.status.toLowerCase()}`}>
+                      {t(row.status.toLowerCase())}
+                    </span>
+                    {row.safety.length > 0 && <small>{t('safetyWarning')}</small>}
+                    <small>{t('confirmations', { count: row.confirmations })}</small>
                   </div>
                   <button
                     className="proof"
-                    aria-label={`View proof for ${row.key}`}
+                    aria-label={t('viewProof', { key: row.key })}
                     onClick={() => setSelected(visibleBoard[index])}
                   >
-                    VIEW PROOF →
+                    {t('viewProofAction')}
                   </button>
                 </article>
               ))}
@@ -311,14 +333,16 @@ export function App() {
               )}
               {scanner.status !== 'loading' && rows.length === 0 && (
                 <div className="board-state">
-                  No valid ONO records were found in the {viewHistorical ? 'historical' : 'current'}{' '}
-                  {scope.toLowerCase()} slots.
+                  {t('emptyBoard', {
+                    period: t(viewHistorical ? 'historical' : 'current'),
+                    scope: t(scopeKey),
+                  })}
                 </div>
               )}
               {!showAll && filteredBoard.length > 50 && (
                 <div className="board-state">
                   <Button onClick={() => setShowAll(true)}>
-                    SHOW ALL {filteredBoard.length.toLocaleString()} LOCALLY VERIFIED ROWS
+                    {t('showAll', { count: filteredBoard.length.toLocaleString() })}
                   </Button>
                 </div>
               )}
@@ -349,13 +373,13 @@ export function App() {
       {showParity && <ParityDialog onClose={() => setShowParity(false)} />}
       <footer>
         <span>ONO / ONION NETWORK OBSERVATORY</span>
-        <span>NO TELEMETRY · VERIFY, DON'T TRUST</span>
+        <span>{t('noTelemetry')}</span>
         <span>AGPL-3.0</span>
         <button className="text-button" onClick={() => setShowParity(true)}>
-          RUN PROTOCOL SELF-TEST
+          {t('selfTest')}
         </button>
         <button className="text-button" onClick={() => void clearLocalData()}>
-          CLEAR LOCAL DATA
+          {t('clearData')}
         </button>
       </footer>
     </div>

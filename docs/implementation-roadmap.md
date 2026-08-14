@@ -19,7 +19,7 @@ operational evidence.
 | P1.3   | Complete | —                                                               |
 | P2.1   | Complete | —                                                               |
 | P2.2   | Complete | —                                                               |
-| P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                |
+| P2.3   | Partial  | Full visual state-story suite                                   |
 | P2.4   | Complete | —                                                               |
 | P3.1   | Complete | —                                                               |
 | P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                 |

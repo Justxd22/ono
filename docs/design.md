@@ -4,6 +4,11 @@ ONO should feel like a dark network observatory: technically serious, slightly s
 and alive with block activity. Pixel details provide identity; spacing, typography, and
 motion remain polished rather than nostalgic or noisy.
 
+The document shell is localization-aware. English is the fallback and Arabic is the first RTL
+proof language. Locale choice is stored with other browser preferences; `<html lang>` and `dir`
+change together. Layout CSS uses logical inline properties, while hashes, amounts, ranks, and
+other protocol evidence are isolated left-to-right so direction changes cannot reorder bytes.
+
 ## Brand
 
 - Name: **ONO**

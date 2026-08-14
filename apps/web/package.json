@@ -19,9 +19,11 @@
     "@ono/wallets": "workspace:*",
     "buffer": "6.0.3",
     "dexie": "4.4.4",
+    "i18next": "26.3.6",
     "qrcode": "1.5.4",
     "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react-dom": "19.1.1",
+    "react-i18next": "17.0.11"
   },
   "devDependencies": {
     "@types/qrcode": "1.5.6",

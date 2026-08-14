@@ -83,3 +83,18 @@ test('packaged WASM matches the shared native protocol vectors', async ({ page }
   await expect(sanitized).toBeVisible();
   await expect(sanitized).toHaveAttribute('src', /^blob:/);
 });
+
+test('locale preference applies an accessible RTL document shell', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('LANGUAGE').selectOption('ar');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'عمليات الحرق المرصودة' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'استكشف' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'تخطَّ إلى المحتوى الرئيسي' })).toBeAttached();
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  const accessibility = await new AxeBuilder({ page }).analyze();
+  expect(accessibility.violations).toEqual([]);
+});

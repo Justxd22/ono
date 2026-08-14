@@ -65,7 +65,9 @@ Responses use strict CORS for the official origins, immutable caching for hash-a
 objects, short caching for tips/heights, bounded bodies, rate limits, and no user-level
 analytics logs. `POST /tx` accepts only a raw signed transaction of bounded size. It
 rejects a candidate ONO transaction whose encoded burn/output/timing semantics disagree;
-it never signs or edits transactions.
+it never signs or edits transactions. Admission is one global token bucket plus a global
+in-flight cap, not a per-client identity table. Rate exhaustion returns `429`; concurrency
+exhaustion returns `503`; both include `Retry-After`.
 
 ## Content endpoints
 

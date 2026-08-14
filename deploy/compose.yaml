@@ -33,6 +33,12 @@ services:
       - ${ONO_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
       - --port
       - '8080'
+      - --requests-per-second
+      - ${ONO_GATEWAY_REQUESTS_PER_SECOND:-50}
+      - --request-burst
+      - ${ONO_GATEWAY_REQUEST_BURST:-100}
+      - --max-concurrency
+      - ${ONO_GATEWAY_MAX_CONCURRENCY:-32}
     restart: unless-stopped
     read_only: true
     ports:

@@ -25,7 +25,7 @@ operational evidence.
 | P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                 |
 | P3.3   | Complete | —                                                               |
 | P3.4   | Partial  | Real Bitcoin Core regtest lifecycle evidence                    |
-| P4.1   | Partial  | Operational load/abuse testing                                  |
+| P4.1   | Complete | Global admission controls, HTTP saturation tests, load harness  |
 | P4.2   | Complete | —                                                               |
 | P4.3   | Partial  | OCI signing/reproducibility and production key/restore evidence |
 | P5.1   | External | 30-day/100-bundle Signet soak evidence                          |
@@ -110,10 +110,13 @@ scheduler, conflict monitoring, and redacted event UI.
 
 ## Phase 4 — official infrastructure
 
-### P4.1 Raw-chain gateway — partial
+### P4.1 Raw-chain gateway — complete
 
 Implement bounded Core-backed endpoints, burn-aware broadcast, caching/CORS/rate limits,
-and statelessness tests proving no ad list/index exists.
+and statelessness tests proving no ad list/index exists. The gateway now enforces a
+privacy-preserving global token bucket and concurrency cap, sheds overload with retryable
+responses, exercises both paths through a live HTTP test, and ships a budgeted deployment load
+harness whose JSON report can be archived as release evidence.
 
 ### P4.2 Content store and signed policy — complete
 

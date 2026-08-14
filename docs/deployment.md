@@ -57,6 +57,11 @@ last verified view.
 - Header and block bytes returned by Core are parsed and rebound to the requested hash; blocks
   must also have a valid Merkle root. Broadcast succeeds only when Core returns the locally
   computed transaction ID. CORS configuration accepts exact HTTPS or loopback origins only.
+- Admission is bounded globally by a token bucket and concurrency semaphore. Defaults are 50
+  requests/second, a 100-request burst, and 32 in-flight requests; Compose exposes these as
+  `ONO_GATEWAY_REQUESTS_PER_SECOND`, `ONO_GATEWAY_REQUEST_BURST`, and
+  `ONO_GATEWAY_MAX_CONCURRENCY`. Exhaustion returns `429` or `503` with `Retry-After: 1`.
+  Limits deliberately do not key on IP address, onion circuit, cookies, or other client identity.
 - Monitor aggregate availability/resource saturation without client identifiers, queried
   onion keys, manifest hashes, or raw request logging.
 

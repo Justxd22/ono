@@ -69,6 +69,15 @@ memory remains below 256 MiB. Initial compressed JS excluding WASM/fonts should 
 250 KiB; WASM target 500 KiB. Budgets are regression gates after baseline measurement,
 not reasons to weaken verification.
 
+Gateway admission has a deterministic HTTP-boundary test that saturates the token bucket and
+concurrency semaphore and asserts retryable `429`/`503` responses. For deployed load evidence,
+run `pnpm test:gateway-load -- URL [REQUESTS=1000] [CONCURRENCY=32]` against a read endpoint.
+The harness accepts successful and deliberately shed responses, fails on unexpected statuses or
+transport errors above 1%, and enforces a 750 ms p95 response budget. Override the two operational
+budgets with `ONO_LOAD_FAILURE_PERCENT` and `ONO_LOAD_P95_MS`; archive its JSON output with the
+release evidence. Exercise the gateway through the deployment proxy as well as directly so proxy
+and application limits are both covered.
+
 ## CI gates
 
 Every change runs formatting, lint, typecheck, unit, native/WASM vectors, audit, and build.

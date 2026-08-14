@@ -1,6 +1,7 @@
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -9,10 +10,11 @@ use ono_protocol::{Network, parse_transaction_record};
 use reqwest::Client;
 use serde::Serialize;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
@@ -26,6 +28,15 @@ pub struct GatewayArgs {
     allow_origin: String,
     #[arg(long, default_value_t = 8080)]
     port: u16,
+    /// Sustained global request rate. This is intentionally not tracked per client.
+    #[arg(long, default_value_t = 50)]
+    requests_per_second: u32,
+    /// Maximum global burst admitted before HTTP 429 responses.
+    #[arg(long, default_value_t = 100)]
+    request_burst: u32,
+    /// Maximum requests concurrently occupying gateway/Core resources.
+    #[arg(long, default_value_t = 32)]
+    max_concurrency: usize,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -58,6 +69,44 @@ struct GatewayState {
     rpc_url: String,
     client: Client,
     request_id: Arc<AtomicU64>,
+    admission: Arc<GatewayAdmission>,
+}
+
+struct GatewayAdmission {
+    rate: Mutex<TokenBucket>,
+    concurrency: Arc<Semaphore>,
+}
+
+struct TokenBucket {
+    tokens: f64,
+    capacity: f64,
+    refill_per_second: f64,
+    updated: Instant,
+}
+
+impl TokenBucket {
+    fn new(rate: u32, burst: u32) -> Result<Self, &'static str> {
+        if rate == 0 || burst == 0 {
+            return Err("gateway rate and burst must be positive");
+        }
+        Ok(Self {
+            tokens: f64::from(burst),
+            capacity: f64::from(burst),
+            refill_per_second: f64::from(rate),
+            updated: Instant::now(),
+        })
+    }
+
+    fn admit(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.updated).as_secs_f64();
+        self.tokens = (self.tokens + elapsed * self.refill_per_second).min(self.capacity);
+        self.updated = now;
+        if self.tokens < 1.0 {
+            return false;
+        }
+        self.tokens -= 1.0;
+        true
+    }
 }
 
 #[derive(Serialize)]
@@ -68,6 +117,9 @@ struct Tip {
 
 pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
     validate_origin(&args.allow_origin)?;
+    if args.max_concurrency == 0 {
+        return Err("gateway max concurrency must be positive".into());
+    }
     let allowed_origin: HeaderValue = args.allow_origin.parse()?;
     let state = GatewayState {
         network: args.network,
@@ -77,6 +129,13 @@ pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
         request_id: Arc::new(AtomicU64::new(0)),
+        admission: Arc::new(GatewayAdmission {
+            rate: Mutex::new(TokenBucket::new(
+                args.requests_per_second,
+                args.request_burst,
+            )?),
+            concurrency: Arc::new(Semaphore::new(args.max_concurrency)),
+        }),
     };
     let app = Router::new()
         .route("/ono/v1/bitcoin/{network}/tip", get(tip))
@@ -95,6 +154,7 @@ pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
                 .allow_headers([header::CONTENT_TYPE]),
         )
         .layer(TraceLayer::new_for_http())
+        .layer(from_fn_with_state(state.clone(), admit_request))
         .with_state(state);
     let listener = TcpListener::bind(SocketAddr::new(
         IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -110,6 +170,39 @@ pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+async fn admit_request(
+    State(state): State<GatewayState>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let Ok(permit) = state.admission.concurrency.clone().try_acquire_owned() else {
+        return retry_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "gateway concurrency exhausted",
+        );
+    };
+    let admitted = state
+        .admission
+        .rate
+        .lock()
+        .map(|mut bucket| bucket.admit(Instant::now()))
+        .unwrap_or(false);
+    if !admitted {
+        return retry_response(StatusCode::TOO_MANY_REQUESTS, "gateway rate limit exceeded");
+    }
+    let response = next.run(request).await;
+    drop(permit);
+    response
+}
+
+fn retry_response(status: StatusCode, message: &'static str) -> Response {
+    let mut response = (status, message).into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    response
 }
 
 async fn tip(
@@ -358,6 +451,37 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
 
+    fn admission_state(rate: u32, burst: u32, concurrency: usize) -> GatewayState {
+        GatewayState {
+            network: GatewayNetwork::Regtest,
+            rpc_url: "http://127.0.0.1:1".into(),
+            client: Client::new(),
+            request_id: Arc::new(AtomicU64::new(0)),
+            admission: Arc::new(GatewayAdmission {
+                rate: Mutex::new(TokenBucket::new(rate, burst).unwrap()),
+                concurrency: Arc::new(Semaphore::new(concurrency)),
+            }),
+        }
+    }
+
+    async fn serve_admission(
+        state: GatewayState,
+        delay: Duration,
+    ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        async fn handler(State(delay): State<Duration>) -> StatusCode {
+            tokio::time::sleep(delay).await;
+            StatusCode::OK
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/", get(handler))
+            .with_state(delay)
+            .layer(from_fn_with_state(state, admit_request));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (address, task)
+    }
+
     #[test]
     fn raw_chain_responses_are_bound_to_requested_hash() {
         let block = bitcoin::blockdata::constants::genesis_block(bitcoin::Network::Bitcoin);
@@ -376,5 +500,87 @@ mod tests {
         assert!(validate_origin("http://127.0.0.1:5173").is_ok());
         assert!(validate_origin("https://ono.example/path").is_err());
         assert!(validate_origin("http://ono.example:5173").is_err());
+    }
+
+    #[test]
+    fn global_token_bucket_enforces_burst_without_client_tracking() {
+        let now = Instant::now();
+        let mut bucket = TokenBucket::new(2, 3).unwrap();
+        assert!(bucket.admit(now));
+        assert!(bucket.admit(now));
+        assert!(bucket.admit(now));
+        assert!(!bucket.admit(now));
+        assert!(bucket.admit(now + Duration::from_millis(500)));
+        assert!(!bucket.admit(now + Duration::from_millis(500)));
+        assert!(TokenBucket::new(0, 1).is_err());
+        assert!(TokenBucket::new(1, 0).is_err());
+    }
+
+    #[test]
+    fn overload_responses_are_retryable_and_do_not_identify_clients() {
+        for status in [
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let response = retry_response(status, "busy");
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+            assert!(response.headers().get("x-ratelimit-client").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn live_admission_layer_sheds_rate_and_concurrency_overload() {
+        let (address, task) = serve_admission(admission_state(1, 3, 20), Duration::ZERO).await;
+        let client = Client::new();
+        let mut requests = Vec::new();
+        for _ in 0..12 {
+            let client = client.clone();
+            requests.push(tokio::spawn(async move {
+                client
+                    .get(format!("http://{address}"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+            }));
+        }
+        let mut ok = 0;
+        let mut limited = 0;
+        for request in requests {
+            match request.await.unwrap() {
+                StatusCode::OK => ok += 1,
+                StatusCode::TOO_MANY_REQUESTS => limited += 1,
+                status => panic!("unexpected rate-test status {status}"),
+            }
+        }
+        assert_eq!((ok, limited), (3, 9));
+        task.abort();
+
+        let (address, task) =
+            serve_admission(admission_state(1_000, 100, 2), Duration::from_millis(100)).await;
+        let mut requests = Vec::new();
+        for _ in 0..12 {
+            let client = client.clone();
+            requests.push(tokio::spawn(async move {
+                client
+                    .get(format!("http://{address}"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+            }));
+        }
+        let mut unavailable = 0;
+        for request in requests {
+            if request.await.unwrap() == StatusCode::SERVICE_UNAVAILABLE {
+                unavailable += 1;
+            }
+        }
+        assert!(
+            unavailable >= 8,
+            "expected overload shedding, got {unavailable}"
+        );
+        task.abort();
     }
 }

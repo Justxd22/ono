@@ -113,6 +113,11 @@ PSBT and signed transaction are independently matched by the bridge before persi
 
 Statuses are Draft, Awaiting signatures, Scheduled, Primary broadcast, Replacement
 broadcast, Provisional, Final, Cancel broadcast, Refunded, Missed, Reorged, or Error.
+The paired Studio polls the bridge's bounded redacted event stream and restart-safe schedule
+list. The bridge records schedule, broadcast, confirmation, cancellation, error, and
+shared-input halt transitions without placing raw transactions, input outpoints, addresses,
+or transaction identifiers in event messages. Transaction identifiers remain visible only
+in the explicit schedule list needed to audit the signed bundle.
 The user sees txids, heights, source agreement, and actionable recovery instructions.
 
 ## Mandatory final confirmation

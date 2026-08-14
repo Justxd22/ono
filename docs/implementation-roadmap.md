@@ -24,7 +24,7 @@ operational evidence.
 | P3.1   | Complete | —                                                                       |
 | P3.2   | Partial  | Bitcoin Core regtest replacement scenarios                              |
 | P3.3   | Partial  | Animated UR PSBT transport; Base64/file and direct wallets are complete |
-| P3.4   | Partial  | Conflict monitoring/event UI and restart scenario coverage              |
+| P3.4   | Partial  | Regtest restart, confirmation, conflict, and reorg scenario coverage    |
 | P4.1   | Complete | Operational load/abuse testing                                          |
 | P4.2   | Partial  | Retention scrub/eviction operations                                     |
 | P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills      |

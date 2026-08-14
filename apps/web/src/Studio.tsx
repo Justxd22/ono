@@ -49,6 +49,23 @@ interface ScheduleResult {
   txid: string;
   existing?: boolean;
 }
+interface BridgeSchedule {
+  id: number;
+  role: BundleRole;
+  txid: string;
+  trigger_height: number;
+  state: string;
+  last_error?: string;
+}
+interface BridgeEvent {
+  id: number;
+  created_at: number;
+  kind: string;
+  schedule_id?: number;
+  role?: BundleRole;
+  state: string;
+  message: string;
+}
 interface FundingValue {
   txid: string;
   vout: number;
@@ -91,6 +108,8 @@ export function Studio({
   const [bridgeSession, setBridgeSession] = useState<BridgeSession>();
   const [bridgeStatus, setBridgeStatus] = useState('Bridge not paired.');
   const [scheduled, setScheduled] = useState<Partial<Record<BundleRole, ScheduleResult>>>({});
+  const [bridgeSchedules, setBridgeSchedules] = useState<BridgeSchedule[]>([]);
+  const [bridgeEvents, setBridgeEvents] = useState<BridgeEvent[]>([]);
   const [wallets, setWallets] = useState<WalletAdapter[]>([]);
   const [walletId, setWalletId] = useState('');
   const [selectedFunding, setSelectedFunding] = useState<FundingValue[]>([]);
@@ -130,6 +149,34 @@ export function Studio({
       .catch(() => setDraftStatus('Draft storage is unavailable in this browser.'));
     return () => clearTimeout(draftTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (!bridgeSession) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const [schedules, events] = await Promise.all([
+          bridgeRpc<BridgeSchedule[]>(bridgeSession, 'bundle.list'),
+          bridgeRpc<BridgeEvent[]>(bridgeSession, 'events.tail', { after_id: 0, limit: 100 }),
+        ]);
+        if (active) {
+          setBridgeSchedules(schedules);
+          setBridgeEvents(events);
+        }
+      } catch (cause) {
+        if (active)
+          setBridgeStatus(
+            `Bridge activity unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
+          );
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [bridgeSession]);
 
   async function detectWallets() {
     const detected: WalletAdapter[] = [];
@@ -453,6 +500,32 @@ export function Studio({
       setScheduled(results);
       setBridgeStatus(
         'All three verified transactions are scheduled. The bridge monitors shared inputs.',
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelSchedule(id: number) {
+    if (!bridgeSession) return;
+    setBusy(true);
+    try {
+      const result = await bridgeRpc<{ cancelled: boolean }>(bridgeSession, 'bundle.cancel', {
+        id,
+      });
+      setBridgeStatus(
+        result.cancelled
+          ? `Schedule #${id} cancelled.`
+          : `Schedule #${id} was no longer cancellable.`,
+      );
+      setBridgeSchedules(await bridgeRpc<BridgeSchedule[]>(bridgeSession, 'bundle.list'));
+      setBridgeEvents(
+        await bridgeRpc<BridgeEvent[]>(bridgeSession, 'events.tail', {
+          after_id: 0,
+          limit: 100,
+        }),
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -907,6 +980,40 @@ export function Studio({
                     {role.toUpperCase()} · SCHEDULE #{value.id} · {value.txid}
                   </small>
                 ))}
+                {bridgeSchedules.length > 0 && (
+                  <div className="bridge-activity">
+                    <strong>RESTART-SAFE SCHEDULES</strong>
+                    {bridgeSchedules.map((item) => (
+                      <div key={item.id}>
+                        <span>
+                          #{item.id} · {item.role.toUpperCase()} · HEIGHT {item.trigger_height} ·{' '}
+                          {item.state.toUpperCase()}
+                        </span>
+                        {item.state === 'scheduled' && (
+                          <Button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void cancelSchedule(item.id)}
+                          >
+                            CANCEL SCHEDULE
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {bridgeEvents.length > 0 && (
+                  <div className="bridge-events" aria-live="polite">
+                    <strong>REDACTED BRIDGE EVENTS</strong>
+                    {bridgeEvents.slice(-12).map((item) => (
+                      <small key={item.id}>
+                        {new Date(item.created_at * 1_000).toLocaleTimeString()} ·{' '}
+                        {item.role?.toUpperCase() ?? 'BRIDGE'} · {item.state.toUpperCase()} ·{' '}
+                        {item.message}
+                      </small>
+                    ))}
+                  </div>
+                )}
                 <small>
                   Primary targets epoch start, replacement one block later, and the refund cancel at
                   its epoch +2 locktime. Scheduling is idempotent.

@@ -116,6 +116,17 @@ struct ScheduleRow {
     last_error: Option<String>,
 }
 
+#[derive(Serialize)]
+struct EventRow {
+    id: i64,
+    created_at: i64,
+    kind: String,
+    schedule_id: Option<i64>,
+    role: Option<String>,
+    state: String,
+    message: String,
+}
+
 pub async fn run(args: BridgeArgs) -> Result<(), Box<dyn std::error::Error>> {
     validate_origin(&args.allow_origin)?;
     initialize_database(&args.database)?;
@@ -220,6 +231,10 @@ async fn rpc(
         "bundle.list" => serde_json::to_value(list(&state).map_err(internal)?).map_err(internal)?,
         "bundle.cancel" => cancel(&state, &request.params)?,
         "bundle.broadcastNow" => broadcast_now(&state, request.params).await?,
+        "events.tail" => {
+            serde_json::to_value(events_tail(&state, &request.params).map_err(internal)?)
+                .map_err(internal)?
+        }
         "tor.fetchDelegation" => fetch_delegation(&state, request.params).await?,
         "tor.fetchContent" => fetch_content(&state, request.params).await?,
         _ => return Err((StatusCode::BAD_REQUEST, "method is not allowlisted".into())),
@@ -496,7 +511,17 @@ fn schedule(
             params![request.role, txid, raw_tx_hex, request.trigger_height],
         )
         .map_err(internal)?;
-    Ok(serde_json::json!({ "id": connection.last_insert_rowid(), "txid": txid }))
+    let id = connection.last_insert_rowid();
+    record_event(
+        &connection,
+        "schedule.created",
+        Some(id),
+        Some(&request.role),
+        "scheduled",
+        "Verified transaction scheduled",
+    )
+    .map_err(internal)?;
+    Ok(serde_json::json!({ "id": id, "txid": txid }))
 }
 
 fn list(state: &BridgeState) -> Result<Vec<ScheduleRow>, rusqlite::Error> {
@@ -533,7 +558,57 @@ fn cancel(
             [id],
         )
         .map_err(internal)?;
+    if changed == 1 {
+        let role = connection
+            .query_row("SELECT role FROM schedules WHERE id=?1", [id], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(internal)?;
+        record_event(
+            &connection,
+            "schedule.cancelled",
+            Some(id),
+            Some(&role),
+            "cancelled",
+            "Scheduled broadcast cancelled by the paired browser",
+        )
+        .map_err(internal)?;
+    }
     Ok(serde_json::json!({ "cancelled": changed == 1 }))
+}
+
+fn events_tail(
+    state: &BridgeState,
+    value: &serde_json::Value,
+) -> Result<Vec<EventRow>, rusqlite::Error> {
+    let after_id = value
+        .get("after_id")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let limit = value
+        .get("limit")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let connection = Connection::open(&state.database)?;
+    let mut statement = connection.prepare(
+        "SELECT id, created_at, kind, schedule_id, role, state, message
+         FROM events WHERE id>?1 ORDER BY id LIMIT ?2",
+    )?;
+    statement
+        .query_map(params![after_id, limit], |row| {
+            Ok(EventRow {
+                id: row.get(0)?,
+                created_at: row.get(1)?,
+                kind: row.get(2)?,
+                schedule_id: row.get(3)?,
+                role: row.get(4)?,
+                state: row.get(5)?,
+                message: row.get(6)?,
+            })
+        })?
+        .collect()
 }
 
 async fn broadcast_now(
@@ -569,6 +644,23 @@ async fn scheduler_loop(state: BridgeState) {
             };
             rows.filter_map(Result::ok).collect::<Vec<_>>()
         };
+        let broadcast_ids = {
+            let Ok(connection) = Connection::open(&state.database) else {
+                continue;
+            };
+            let Ok(mut statement) =
+                connection.prepare("SELECT id FROM schedules WHERE state='broadcast' ORDER BY id")
+            else {
+                continue;
+            };
+            let Ok(rows) = statement.query_map([], |row| row.get::<_, i64>(0)) else {
+                continue;
+            };
+            rows.filter_map(Result::ok).collect::<Vec<_>>()
+        };
+        for id in broadcast_ids {
+            let _ = monitor_broadcast_confirmation(&state, id).await;
+        }
         for id in ids {
             let _ = broadcast_schedule(&state, id).await;
         }
@@ -589,25 +681,93 @@ async fn broadcast_schedule(
     };
     let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&hex::decode(&raw)?)?;
     if !inputs_remain_unspent_on_chain(state, &transaction).await? {
-        halt_conflicting_schedules(state, &transaction)?;
+        halt_conflicting_schedules(state, &transaction, None)?;
         return Err("a shared input confirmed or was spent externally; bundle halted".into());
     }
     match core_rpc::<String>(state, "sendrawtransaction", serde_json::json!([raw])).await {
         Ok(txid) => {
-            Connection::open(&state.database)?.execute(
+            let connection = Connection::open(&state.database)?;
+            connection.execute(
                 "UPDATE schedules SET state='broadcast', txid=?2, last_error=NULL WHERE id=?1",
                 params![id, txid],
+            )?;
+            let role =
+                connection.query_row("SELECT role FROM schedules WHERE id=?1", [id], |row| {
+                    row.get::<_, String>(0)
+                })?;
+            record_event(
+                &connection,
+                "broadcast.accepted",
+                Some(id),
+                Some(&role),
+                "broadcast",
+                "Bitcoin Core accepted the scheduled transaction",
             )?;
             Ok(())
         }
         Err(error) => {
-            Connection::open(&state.database)?.execute(
+            let connection = Connection::open(&state.database)?;
+            connection.execute(
                 "UPDATE schedules SET last_error=?2 WHERE id=?1",
                 params![id, error.to_string()],
+            )?;
+            let role =
+                connection.query_row("SELECT role FROM schedules WHERE id=?1", [id], |row| {
+                    row.get::<_, String>(0)
+                })?;
+            record_event(
+                &connection,
+                "broadcast.error",
+                Some(id),
+                Some(&role),
+                "scheduled",
+                "Bitcoin Core rejected or could not accept the scheduled transaction",
             )?;
             Err(error)
         }
     }
+}
+
+async fn monitor_broadcast_confirmation(
+    state: &BridgeState,
+    id: i64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (txid, raw, role): (String, String, String) = Connection::open(&state.database)?
+        .query_row(
+            "SELECT txid, raw_tx_hex, role FROM schedules WHERE id=?1 AND state='broadcast'",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+    let Ok(detail) =
+        core_rpc::<serde_json::Value>(state, "getrawtransaction", serde_json::json!([txid, true]))
+            .await
+    else {
+        return Ok(());
+    };
+    let confirmations = detail
+        .get("confirmations")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if confirmations == 0 {
+        return Ok(());
+    }
+    let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&hex::decode(raw)?)?;
+    let connection = Connection::open(&state.database)?;
+    connection.execute(
+        "UPDATE schedules SET state='confirmed', last_error=NULL WHERE id=?1 AND state='broadcast'",
+        [id],
+    )?;
+    record_event(
+        &connection,
+        "broadcast.confirmed",
+        Some(id),
+        Some(&role),
+        "confirmed",
+        "Scheduled transaction is confirmed on the canonical chain",
+    )?;
+    drop(connection);
+    halt_conflicting_schedules(state, &transaction, Some(id))?;
+    Ok(())
 }
 
 async fn inputs_remain_unspent_on_chain(
@@ -635,6 +795,7 @@ async fn inputs_remain_unspent_on_chain(
 fn halt_conflicting_schedules(
     state: &BridgeState,
     spent: &bitcoin::Transaction,
+    winner_id: Option<i64>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let spent_inputs = spent
         .input
@@ -653,6 +814,9 @@ fn halt_conflicting_schedules(
             .collect::<Result<Vec<_>, _>>()?
     };
     for (row_id, raw_hex) in rows {
+        if Some(row_id) == winner_id {
+            continue;
+        }
         let Ok(raw) = hex::decode(raw_hex) else {
             continue;
         };
@@ -667,6 +831,19 @@ fn halt_conflicting_schedules(
             connection.execute(
                 "UPDATE schedules SET state='halted', last_error='shared input is spent on the canonical chain' WHERE id=?1",
                 [row_id],
+            )?;
+            let role = connection.query_row(
+                "SELECT role FROM schedules WHERE id=?1",
+                [row_id],
+                |row| row.get::<_, String>(0),
+            )?;
+            record_event(
+                &connection,
+                "bundle.halted",
+                Some(row_id),
+                Some(&role),
+                "halted",
+                "Shared input was spent on the canonical chain; conflicting broadcasts halted",
             )?;
         }
     }
@@ -706,8 +883,33 @@ fn initialize_database(path: &Path) -> Result<(), rusqlite::Error> {
            raw_tx_hex TEXT NOT NULL, trigger_height INTEGER NOT NULL,
            state TEXT NOT NULL, last_error TEXT
          );
-         CREATE UNIQUE INDEX IF NOT EXISTS schedules_txid_unique ON schedules(txid);",
+         CREATE UNIQUE INDEX IF NOT EXISTS schedules_txid_unique ON schedules(txid);
+         CREATE TABLE IF NOT EXISTS events(
+           id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT(unixepoch()),
+           kind TEXT NOT NULL, schedule_id INTEGER, role TEXT,
+           state TEXT NOT NULL, message TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS events_created_at ON events(created_at);",
     )
+}
+
+fn record_event(
+    connection: &Connection,
+    kind: &str,
+    schedule_id: Option<i64>,
+    role: Option<&str>,
+    state: &str,
+    message: &str,
+) -> Result<(), rusqlite::Error> {
+    connection.execute(
+        "INSERT INTO events(kind, schedule_id, role, state, message) VALUES(?1,?2,?3,?4,?5)",
+        params![kind, schedule_id, role, state, message],
+    )?;
+    connection.execute(
+        "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT 2000)",
+        [],
+    )?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -822,6 +1024,51 @@ mod tests {
         assert!(validate_origin("http://127.0.0.1:5173/path").is_err());
         assert!(validate_origin("https://ono.example/path").is_err());
         assert!(validate_origin("http://example.com:5173").is_err());
+    }
+
+    #[test]
+    fn event_tail_is_ordered_bounded_and_redacted() {
+        let path = std::env::temp_dir().join(format!("ono-events-{}.sqlite", random_hex(8)));
+        initialize_database(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        record_event(
+            &connection,
+            "schedule.created",
+            Some(7),
+            Some("primary"),
+            "scheduled",
+            "Verified transaction scheduled",
+        )
+        .unwrap();
+        record_event(
+            &connection,
+            "broadcast.accepted",
+            Some(7),
+            Some("primary"),
+            "broadcast",
+            "Bitcoin Core accepted the scheduled transaction",
+        )
+        .unwrap();
+        drop(connection);
+        let state = BridgeState {
+            network: BridgeNetwork::Signet,
+            allowed_origin: "http://127.0.0.1:5173".into(),
+            pairing_hash: [0; 32],
+            auth: Arc::new(Mutex::new(None)),
+            database: path.clone(),
+            rpc_url: None,
+            client: Client::new(),
+            tor_client: None,
+        };
+        let rows = events_tail(&state, &serde_json::json!({ "after_id": 0, "limit": 1 })).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "schedule.created");
+        assert_eq!(rows[0].role.as_deref(), Some("primary"));
+        assert!(!rows[0].message.contains("txid"));
+        let next = events_tail(&state, &serde_json::json!({ "after_id": rows[0].id })).unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].kind, "broadcast.accepted");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

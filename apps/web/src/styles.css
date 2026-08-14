@@ -644,6 +644,23 @@ h1 span {
   font: 10px 'IBM Plex Mono';
   color: var(--muted);
 }
+.bridge-activity,
+.bridge-events {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.bridge-activity > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font:
+    10px 'IBM Plex Mono',
+    monospace;
+}
 .cost-tray hr {
   width: 100%;
   border: 0;

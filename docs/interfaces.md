@@ -89,6 +89,11 @@ their hash and a one-confirmation ONO record committing to that hash. Upload aut
 is a signed challenge by the record's ad key; it prevents arbitrary quota theft but does
 not change protocol validity. Inactive content is retained at least 90 days.
 
+The upload signature is Ed25519 over
+`SHA256("ONO content upload v1\\0" || manifest_hash || txid_internal_bytes)`. The store re-parses
+the confirmed transaction, obtains the committed hash and ad key from its valid ONO record, and
+verifies this signature before an atomic write. Clients never send the ad secret.
+
 ## Browser wallet boundary
 
 Xverse, Leather, and UniSat adapters each implement their provider's `signPsbt` contract

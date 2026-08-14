@@ -1,6 +1,7 @@
 //! Canonical implementation of ONO protocol v1.
 
 mod block;
+mod content_upload;
 mod delegation;
 mod error;
 mod header_chain;
@@ -13,6 +14,7 @@ mod timing;
 mod tx_bundle;
 
 pub use block::{parse_block_observations, parse_transaction_record};
+pub use content_upload::{content_upload_digest, sign_content_upload, verify_content_upload};
 pub use delegation::DelegationV1;
 pub use error::ProtocolError;
 pub use header_chain::verify_header_segment;

@@ -4,11 +4,9 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use bitcoin::hashes::Hash;
 use bitcoin::{Transaction, Txid};
 use clap::{Args, ValueEnum};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use ono_protocol::{ManifestV1, Network, parse_transaction_record};
+use ono_protocol::{ManifestV1, Network, parse_transaction_record, verify_content_upload};
 use rand::RngCore;
 use reqwest::Client;
 use serde::de::DeserializeOwned;
@@ -23,8 +21,6 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
-
-const UPLOAD_DOMAIN: &[u8] = b"ONO content upload v1\0";
 
 #[derive(Debug, Args)]
 pub struct ContentStoreArgs {
@@ -136,6 +132,13 @@ async fn put_content(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, StoreError> {
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/cbor")
+    {
+        return Err(StoreError::bad("content-type must be application/cbor"));
+    }
     let expected = hash_bytes(&hash)?;
     if Sha256::digest(&body).as_slice() != expected {
         return Err(StoreError::bad("manifest hash mismatch"));
@@ -146,7 +149,8 @@ async fn put_content(
     let txid = Txid::from_str(txid_text).map_err(|_| StoreError::bad("invalid transaction id"))?;
     let signature_bytes = hex::decode(required_header(&headers, "x-ono-upload-signature")?)
         .map_err(|_| StoreError::bad("invalid upload signature hex"))?;
-    let signature = Signature::from_slice(&signature_bytes)
+    let signature: [u8; 64] = signature_bytes
+        .try_into()
         .map_err(|_| StoreError::bad("invalid upload signature"))?;
 
     let verbose: serde_json::Value = rpc(
@@ -182,10 +186,7 @@ async fn put_content(
             "transaction commits to a different manifest",
         ));
     }
-    let digest = Sha256::digest([UPLOAD_DOMAIN, &expected, &txid.to_byte_array()].concat());
-    VerifyingKey::from_bytes(&record.record.ad_key)
-        .map_err(|_| StoreError::bad("invalid ad key"))?
-        .verify(&digest, &signature)
+    verify_content_upload(&record.record.ad_key, &expected, txid, &signature)
         .map_err(|_| StoreError::unauthorized("upload challenge signature failed"))?;
 
     let path = content_path(&state.root, &hash)?;

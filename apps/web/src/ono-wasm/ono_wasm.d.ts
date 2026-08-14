@@ -135,6 +135,15 @@ export function rankObservations(value: any): any;
 export function selectFundingInputs(value: any, required_sats: bigint): any;
 
 /**
+ * Signs the content-store upload challenge without exposing the ad key.
+ *
+ * # Errors
+ *
+ * Returns a JavaScript error for wrong hash/key lengths or a malformed transaction ID.
+ */
+export function signContentUpload(secret: Uint8Array, manifest_hash: Uint8Array, txid: string): Uint8Array;
+
+/**
  * Signs and serializes an exact ONO v1 record with a locally held ad key.
  *
  * # Errors
@@ -210,6 +219,7 @@ export interface InitOutput {
     readonly parseBlock: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly rankObservations: (a: any) => [number, number, number];
     readonly selectFundingInputs: (a: any, b: bigint) => [number, number, number];
+    readonly signContentUpload: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly signRecord: (a: number, b: number, c: number, d: bigint, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly validateFinalizedTransaction: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly verifyDelegation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];

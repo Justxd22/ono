@@ -506,6 +506,20 @@ h1 span {
   padding: 18px;
   border: 1px solid var(--violet);
 }
+.content-publish {
+  padding: 18px;
+  border: 1px solid var(--acid);
+}
+.content-publish legend {
+  padding: 0 8px;
+  color: var(--acid);
+  font: 11px 'IBM Plex Mono';
+}
+.content-publish p,
+.content-publish small {
+  color: var(--muted);
+  font: 10px/1.5 'IBM Plex Mono';
+}
 .wallet-signing legend {
   padding: 0 8px;
   color: var(--violet);

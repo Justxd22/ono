@@ -94,6 +94,12 @@ Serve the canonical bytes from the onion content path. Optionally upload to the 
 hash store after a one-confirmation commitment exists, using the store challenge. Failure
 to mirror content does not invalidate the burn.
 
+Studio retains the exact canonical bytes only for the current reviewed bundle. After a primary
+or replacement transaction is finalized and confirmed, an explicit upload action signs the
+domain-separated `(manifest hash, txid)` challenge in Rust/WASM and sends the signature, txid, and
+exact CBOR to the selected configured store. The secret ad key is never sent. Changing any
+construction field or restoring another ad key invalidates all derived PSBTs and finalized bytes.
+
 ## 10. Broadcast or schedule
 
 Manual mode gives exact height-triggered instructions and signed raw transactions. Bridge

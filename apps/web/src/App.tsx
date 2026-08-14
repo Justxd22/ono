@@ -72,7 +72,7 @@ export function App() {
 
       <main id="main" tabIndex={-1}>
         {studio ? (
-          <Studio epochs={live?.snapshot.epochs} />
+          <Studio epochs={live?.snapshot.epochs} contentStores={live?.contentStores ?? []} />
         ) : (
           <>
             <section className="hero">

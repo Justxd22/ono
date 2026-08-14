@@ -324,6 +324,33 @@ export function selectFundingInputs(value, required_sats) {
 }
 
 /**
+ * Signs the content-store upload challenge without exposing the ad key.
+ *
+ * # Errors
+ *
+ * Returns a JavaScript error for wrong hash/key lengths or a malformed transaction ID.
+ * @param {Uint8Array} secret
+ * @param {Uint8Array} manifest_hash
+ * @param {string} txid
+ * @returns {Uint8Array}
+ */
+export function signContentUpload(secret, manifest_hash, txid) {
+    const ptr0 = passArray8ToWasm0(secret, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(manifest_hash, wasm.__wbindgen_malloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passStringToWasm0(txid, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.signContentUpload(ptr0, len0, ptr1, len1, ptr2, len2);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v4;
+}
+
+/**
  * Signs and serializes an exact ONO v1 record with a locally held ad key.
  *
  * # Errors

@@ -12,6 +12,7 @@ import init, {
   decryptAdKeyBundle,
   keyBundlePublicKey,
   selectFundingInputs,
+  signContentUpload,
   signRecord,
   validateFinalizedTransaction,
 } from './ono-wasm/ono_wasm';
@@ -57,11 +58,21 @@ interface FundingValue {
 interface BridgeUtxo extends FundingValue {
   confirmations: number;
 }
+interface CreativeArtifact {
+  bytes: Uint8Array;
+  hash: Uint8Array;
+}
 
 const scopeBytes: Record<Scope, number> = { hourly: 0, daily: 1, weekly: 2, monthly: 3 };
 let wasmReady: Promise<unknown> | undefined;
 
-export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
+export function Studio({
+  epochs,
+  contentStores,
+}: {
+  epochs?: Epochs | undefined;
+  contentStores: Array<{ id: string; url: string }>;
+}) {
   const form = useRef<HTMLFormElement | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const secret = useRef<Uint8Array | undefined>(undefined);
@@ -83,6 +94,12 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
   const [wallets, setWallets] = useState<WalletAdapter[]>([]);
   const [walletId, setWalletId] = useState('');
   const [selectedFunding, setSelectedFunding] = useState<FundingValue[]>([]);
+  const [creative, setCreative] = useState<CreativeArtifact>();
+  const [contentStoreId, setContentStoreId] = useState(contentStores[0]?.id ?? '');
+  const [uploadRole, setUploadRole] = useState<'primary' | 'replacement'>('primary');
+  const [uploadStatus, setUploadStatus] = useState(
+    'Not uploaded. A confirmed ad transaction is required.',
+  );
 
   useEffect(() => {
     const session = loadBridgeSession();
@@ -128,6 +145,12 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
     void detectWallets();
   }, []);
 
+  useEffect(() => {
+    setContentStoreId((current) =>
+      contentStores.some((store) => store.id === current) ? current : (contentStores[0]?.id ?? ''),
+    );
+  }, [contentStores]);
+
   function queueDraftSave(currentForm: HTMLFormElement) {
     clearTimeout(draftTimer.current);
     const data = new FormData(currentForm);
@@ -137,6 +160,15 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
     draftTimer.current = setTimeout(() => {
       void saveAdvertiserDraft(fields).then(() => setDraftStatus('Public draft saved locally.'));
     }, 350);
+  }
+
+  function invalidateDerivedBundle() {
+    setBundle(undefined);
+    setCreative(undefined);
+    setFinalized({});
+    setScheduled({});
+    setUploadStatus('Not uploaded. A confirmed ad transaction is required.');
+    setAcknowledged(false);
   }
 
   async function construct(event: FormEvent<HTMLFormElement>) {
@@ -200,6 +232,10 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
         BigInt(required(data, 'cancelFee')),
       ) as BundleResult;
       setBundle({ ...result, epoch });
+      setCreative({
+        bytes: new Uint8Array(manifest.bytes),
+        hash: new Uint8Array(manifest.hash),
+      });
       setFinalized({});
       setScheduled({});
       downloadBytes('ono-manifest.cbor', new Uint8Array(manifest.bytes), 'application/cbor');
@@ -250,6 +286,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
       const restored = decryptAdKeyBundle(bytes, backupPassword);
       secret.current?.fill(0);
       secret.current = restored;
+      invalidateDerivedBundle();
       setKeyStatus(`Encrypted key restored · ${shortKey(keyBundlePublicKey(bytes))}`);
       setBackupPassword('');
     } catch (cause) {
@@ -371,6 +408,7 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
         value_sats: BigInt(utxo.value_sats),
       }));
       const selected = selectFundingInputs(candidates, requiredSats) as FundingValue[];
+      invalidateDerivedBundle();
       setSelectedFunding(selected);
       setBridgeStatus(
         `Selected ${selected.length} confirmed Core UTXO${selected.length === 1 ? '' : 's'} at height ${response.height}.`,
@@ -423,6 +461,57 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
     }
   }
 
+  async function uploadCreative() {
+    const transaction = finalized[uploadRole];
+    const store = contentStores.find((item) => item.id === contentStoreId);
+    if (!creative || !secret.current || !transaction || !store) {
+      setError('Choose a store and a finalized primary or replacement transaction');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      wasmReady ??= init();
+      await wasmReady;
+      const base = new URL(store.url, window.location.origin);
+      if (base.protocol !== 'https:' && base.origin !== window.location.origin)
+        throw new Error('Content store requires HTTPS or same origin');
+      const hash = bytesHex(creative.hash);
+      const endpoint = `${base.href.replace(/\/$/, '')}/${hash}`;
+      const signature = signContentUpload(secret.current, creative.hash, transaction.txid);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30_000);
+      let response: Response;
+      try {
+        response = await fetch(endpoint, {
+          method: 'PUT',
+          credentials: base.origin === window.location.origin ? 'same-origin' : 'omit',
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+          signal: controller.signal,
+          headers: {
+            'content-type': 'application/cbor',
+            'x-ono-txid': transaction.txid,
+            'x-ono-upload-signature': bytesHex(signature),
+          },
+          body: Uint8Array.from(creative.bytes).buffer,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!response.ok)
+        throw new Error(
+          (await response.text()).slice(0, 512) || `Content store returned HTTP ${response.status}`,
+        );
+      setUploadStatus(`Hash-addressed creative accepted by ${store.id}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="studio">
       <div className="studio-intro">
@@ -443,6 +532,14 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
             ['burn', 'replacementFee', 'cancelFee', 'signingAddress'].includes(event.target.name)
           )
             setSelectedFunding([]);
+          if (
+            (event.target instanceof HTMLInputElement ||
+              event.target instanceof HTMLTextAreaElement ||
+              event.target instanceof HTMLSelectElement) &&
+            draftFieldNames.includes(event.target.name) &&
+            bundle
+          )
+            invalidateDerivedBundle();
           queueDraftSave(event.currentTarget);
         }}
       >
@@ -813,6 +910,49 @@ export function Studio({ epochs }: { epochs?: Epochs | undefined }) {
                 <small>
                   Primary targets epoch start, replacement one block later, and the refund cancel at
                   its epoch +2 locktime. Scheduling is idempotent.
+                </small>
+              </fieldset>
+              <fieldset className="content-publish">
+                <legend>OPTIONAL HASH-STORE PUBLICATION</legend>
+                <p>{uploadStatus}</p>
+                <div className="key-actions">
+                  <label>
+                    CONTENT STORE
+                    <select
+                      value={contentStoreId}
+                      onChange={(event) => setContentStoreId(event.target.value)}
+                    >
+                      <option value="">NO STORE CONFIGURED</option>
+                      {contentStores.map((store) => (
+                        <option key={store.id} value={store.id}>
+                          {store.id.toUpperCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    CONFIRMED AD TRANSACTION
+                    <select
+                      value={uploadRole}
+                      onChange={(event) =>
+                        setUploadRole(event.target.value as 'primary' | 'replacement')
+                      }
+                    >
+                      <option value="primary">PRIMARY</option>
+                      <option value="replacement">REPLACEMENT</option>
+                    </select>
+                  </label>
+                </div>
+                <Button
+                  type="button"
+                  disabled={busy || !contentStoreId || !creative || !finalized[uploadRole]}
+                  onClick={() => void uploadCreative()}
+                >
+                  SIGN CHALLENGE AND UPLOAD EXACT CBOR
+                </Button>
+                <small>
+                  This explicit request reveals the manifest hash to the selected store. The ad key
+                  signs only the hash and confirmed txid; it is never transmitted.
                 </small>
               </fieldset>
             </div>

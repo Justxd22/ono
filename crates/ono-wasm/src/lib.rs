@@ -5,8 +5,8 @@ use ono_protocol::{
     Observation, RecordV1, Scope, SignedRecordV1, SlotBundleFees, build_slot_bundle,
     decode_onion_v3, decrypt_ad_key_bundle, encode_onion_v3, encrypt_ad_key_bundle, epoch_start,
     extract_finalized_psbt as extract_finalized_psbt_core, parse_block_observations,
-    rank_observations, select_funding_inputs, slots_for_epoch, validate_finalized_transaction,
-    verify_header_segment,
+    rank_observations, select_funding_inputs, sign_content_upload, slots_for_epoch,
+    validate_finalized_transaction, verify_header_segment,
 };
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -474,6 +474,23 @@ pub fn extract_finalized_psbt(
     signed_psbt: &[u8],
 ) -> Result<Vec<u8>, JsValue> {
     extract_finalized_psbt_core(reviewed_psbt, signed_psbt).map_err(js_error)
+}
+
+/// Signs the content-store upload challenge without exposing the ad key.
+///
+/// # Errors
+///
+/// Returns a JavaScript error for wrong hash/key lengths or a malformed transaction ID.
+#[wasm_bindgen(js_name = signContentUpload)]
+pub fn sign_content_upload_value(
+    secret: &[u8],
+    manifest_hash: &[u8],
+    txid: &str,
+) -> Result<Vec<u8>, JsValue> {
+    let secret = array(secret, "ad secret")?;
+    let manifest_hash = array(manifest_hash, "manifest hash")?;
+    let txid = Txid::from_str(txid).map_err(|_| JsValue::from_str("invalid commitment txid"))?;
+    Ok(sign_content_upload(&secret, &manifest_hash, txid).to_vec())
 }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {

@@ -9,9 +9,11 @@ use bitcoin::{Transaction, Txid};
 use clap::{Args, ValueEnum};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use ono_protocol::{ManifestV1, Network, parse_transaction_record};
+use rand::RngCore;
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path as FilePath, PathBuf};
 use std::str::FromStr;
@@ -64,7 +66,9 @@ struct StoreState {
 }
 
 pub async fn run(args: ContentStoreArgs) -> Result<(), Box<dyn std::error::Error>> {
+    validate_origin(&args.allow_origin)?;
     std::fs::create_dir_all(&args.root)?;
+    restrict_root_permissions(&args.root)?;
     let allowed_origin: HeaderValue = args.allow_origin.parse()?;
     let state = StoreState {
         network: args.network.protocol(),
@@ -118,7 +122,12 @@ async fn get_content(
             StoreError::internal(&error.to_string())
         }
     })?;
-    Ok(Content(bytes))
+    if Sha256::digest(&bytes).as_slice() != hash_bytes(&hash)? {
+        return Err(StoreError::internal("stored content hash mismatch"));
+    }
+    ManifestV1::parse_canonical(&bytes)
+        .map_err(|_| StoreError::internal("stored content is not canonical"))?;
+    Ok(Content { bytes, hash })
 }
 
 async fn put_content(
@@ -183,12 +192,7 @@ async fn put_content(
     if path.exists() {
         return Ok(StatusCode::NO_CONTENT);
     }
-    let temporary = path.with_extension(format!(
-        "tmp-{}",
-        state.request_id.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&temporary, &body).map_err(|error| StoreError::internal(&error.to_string()))?;
-    std::fs::rename(&temporary, &path).map_err(|error| StoreError::internal(&error.to_string()))?;
+    persist_content(&path, &body)?;
     Ok(StatusCode::CREATED)
 }
 
@@ -245,10 +249,66 @@ fn required_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, St
         .ok_or_else(|| StoreError::bad(&format!("missing {name} header")))
 }
 
-struct Content(Vec<u8>);
+fn persist_content(path: &FilePath, bytes: &[u8]) -> Result<(), StoreError> {
+    if path.exists() {
+        return Ok(());
+    }
+    let mut random = [0_u8; 16];
+    rand::thread_rng().fill_bytes(&mut random);
+    let temporary = path.with_extension(format!("tmp-{}", hex::encode(random)));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        if path.exists() {
+            return Ok(());
+        }
+        return Err(StoreError::internal(&error.to_string()));
+    }
+    Ok(())
+}
+
+fn validate_origin(origin: &str) -> Result<(), &'static str> {
+    let parsed = reqwest::Url::parse(origin).map_err(|_| "allow-origin must be an exact origin")?;
+    let local_http = parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        && parsed.port().is_some();
+    if (!local_http && parsed.scheme() != "https")
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("allow-origin must be an exact HTTPS or loopback HTTP origin");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_root_permissions(path: &FilePath) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+#[cfg(not(unix))]
+fn restrict_root_permissions(_: &FilePath) -> std::io::Result<()> {
+    Ok(())
+}
+
+struct Content {
+    bytes: Vec<u8>,
+    hash: String,
+}
 impl IntoResponse for Content {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             [
                 (header::CONTENT_TYPE, "application/cbor"),
                 (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
@@ -257,11 +317,16 @@ impl IntoResponse for Content {
                     "nosniff",
                 ),
             ],
-            self.0,
+            self.bytes,
         )
-            .into_response()
+            .into_response();
+        if let Ok(value) = HeaderValue::from_str(&format!("\"{}\"", self.hash)) {
+            response.headers_mut().insert(header::ETAG, value);
+        }
+        response
     }
 }
+#[derive(Debug)]
 struct StoreError {
     status: StatusCode,
     message: String,
@@ -305,4 +370,29 @@ impl IntoResponse for StoreError {
 }
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_paths_and_origins_are_strict() {
+        assert!(content_path(FilePath::new("content"), &"ab".repeat(32)).is_ok());
+        assert!(content_path(FilePath::new("content"), "../manifest").is_err());
+        assert!(validate_origin("https://ono.example").is_ok());
+        assert!(validate_origin("https://ono.example/path").is_err());
+    }
+
+    #[test]
+    fn atomic_persistence_is_idempotent() {
+        let root = std::env::temp_dir().join(format!("ono-content-test-{}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("aa");
+        persist_content(&path, b"first").unwrap();
+        persist_content(&path, b"first").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }

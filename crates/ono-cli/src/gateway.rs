@@ -67,6 +67,7 @@ struct Tip {
 }
 
 pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
+    validate_origin(&args.allow_origin)?;
     let allowed_origin: HeaderValue = args.allow_origin.parse()?;
     let state = GatewayState {
         network: args.network,
@@ -114,11 +115,13 @@ pub async fn run(args: GatewayArgs) -> Result<(), Box<dyn std::error::Error>> {
 async fn tip(
     State(state): State<GatewayState>,
     Path(network): Path<String>,
-) -> Result<Json<Tip>, GatewayError> {
+) -> Result<TipResponse, GatewayError> {
     require_network(&state, &network)?;
     let height: u32 = rpc(&state, "getblockcount", serde_json::json!([])).await?;
     let hash: String = rpc(&state, "getblockhash", serde_json::json!([height])).await?;
-    Ok(Json(Tip { height, hash }))
+    validate_hash(&hash)
+        .map_err(|_| GatewayError::upstream("Core returned an invalid tip hash"))?;
+    Ok(TipResponse(Tip { height, hash }))
 }
 
 async fn block_height(
@@ -140,9 +143,7 @@ async fn raw_header(
     let value: String = rpc(&state, "getblockheader", serde_json::json!([hash, false])).await?;
     let bytes = hex::decode(value)
         .map_err(|_| GatewayError::upstream("Core returned malformed header hex"))?;
-    if bytes.len() != 80 {
-        return Err(GatewayError::upstream("Core returned a non-80-byte header"));
-    }
+    validate_header_bytes(&hash, &bytes)?;
     Ok(Binary(bytes))
 }
 
@@ -158,6 +159,7 @@ async fn raw_block(
     if bytes.len() > 4_500_000 {
         return Err(GatewayError::upstream("Core block exceeds gateway limit"));
     }
+    validate_block_bytes(&hash, &bytes)?;
     Ok(Binary(bytes))
 }
 
@@ -165,7 +167,7 @@ async fn broadcast(
     State(state): State<GatewayState>,
     Path(network): Path<String>,
     body: Bytes,
-) -> Result<Text, GatewayError> {
+) -> Result<BroadcastText, GatewayError> {
     require_network(&state, &network)?;
     let transaction: bitcoin::Transaction = bitcoin::consensus::deserialize(&body)
         .map_err(|_| GatewayError::bad("malformed raw transaction"))?;
@@ -177,7 +179,12 @@ async fn broadcast(
         serde_json::json!([hex::encode(body)]),
     )
     .await?;
-    Ok(Text(txid))
+    if txid != transaction.compute_txid().to_string() {
+        return Err(GatewayError::upstream(
+            "Core returned a different broadcast transaction ID",
+        ));
+    }
+    Ok(BroadcastText(txid))
 }
 
 async fn rpc<T: serde::de::DeserializeOwned>(
@@ -228,6 +235,47 @@ fn validate_hash(value: &str) -> Result<(), GatewayError> {
     }
 }
 
+fn validate_header_bytes(requested_hash: &str, bytes: &[u8]) -> Result<(), GatewayError> {
+    if bytes.len() != 80 {
+        return Err(GatewayError::upstream("Core returned a non-80-byte header"));
+    }
+    let header: bitcoin::block::Header = bitcoin::consensus::deserialize(bytes)
+        .map_err(|_| GatewayError::upstream("Core returned a malformed header"))?;
+    if header.block_hash().to_string() != requested_hash {
+        return Err(GatewayError::upstream("Core returned the wrong header"));
+    }
+    Ok(())
+}
+
+fn validate_block_bytes(requested_hash: &str, bytes: &[u8]) -> Result<(), GatewayError> {
+    let block: bitcoin::Block = bitcoin::consensus::deserialize(bytes)
+        .map_err(|_| GatewayError::upstream("Core returned a malformed block"))?;
+    if block.block_hash().to_string() != requested_hash {
+        return Err(GatewayError::upstream("Core returned the wrong block"));
+    }
+    block
+        .check_merkle_root()
+        .then_some(())
+        .ok_or_else(|| GatewayError::upstream("Core returned a block with a bad Merkle root"))
+}
+
+fn validate_origin(origin: &str) -> Result<(), &'static str> {
+    let parsed = reqwest::Url::parse(origin).map_err(|_| "allow-origin must be an exact origin")?;
+    let local_http = parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        && parsed.port().is_some();
+    if (!local_http && parsed.scheme() != "https")
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("allow-origin must be an exact HTTPS or loopback HTTP origin");
+    }
+    Ok(())
+}
+
 struct Text(String);
 impl IntoResponse for Text {
     fn into_response(self) -> Response {
@@ -239,6 +287,30 @@ impl IntoResponse for Text {
             self.0,
         )
             .into_response()
+    }
+}
+struct BroadcastText(String);
+impl IntoResponse for BroadcastText {
+    fn into_response(self) -> Response {
+        (
+            [
+                (header::CONTENT_TYPE, "text/plain"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            self.0,
+        )
+            .into_response()
+    }
+}
+struct TipResponse(Tip);
+impl IntoResponse for TipResponse {
+    fn into_response(self) -> Response {
+        let mut response = Json(self.0).into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=10"),
+        );
+        response
     }
 }
 struct Binary(Vec<u8>);
@@ -280,4 +352,29 @@ impl IntoResponse for GatewayError {
 }
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_chain_responses_are_bound_to_requested_hash() {
+        let block = bitcoin::blockdata::constants::genesis_block(bitcoin::Network::Bitcoin);
+        let header = bitcoin::consensus::serialize(&block.header);
+        let raw = bitcoin::consensus::serialize(&block);
+        let hash = block.block_hash().to_string();
+        assert!(validate_header_bytes(&hash, &header).is_ok());
+        assert!(validate_block_bytes(&hash, &raw).is_ok());
+        assert!(validate_header_bytes(&"00".repeat(32), &header).is_err());
+        assert!(validate_block_bytes(&"00".repeat(32), &raw).is_err());
+    }
+
+    #[test]
+    fn cors_origin_is_exact() {
+        assert!(validate_origin("https://ono.example").is_ok());
+        assert!(validate_origin("http://127.0.0.1:5173").is_ok());
+        assert!(validate_origin("https://ono.example/path").is_err());
+        assert!(validate_origin("http://ono.example:5173").is_err());
+    }
 }

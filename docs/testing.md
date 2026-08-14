@@ -46,6 +46,10 @@ body limits, fixed Tor paths, redirect rejection, SSRF attempts, SQLite permissi
 restart-safe scheduling, duplicate broadcasts, and redacted logs. Gateway tests ensure no
 ad-list endpoint or persistent advertisement state appears.
 
+Native infrastructure tests additionally bind requested header/block hashes to parsed Core bytes,
+check Merkle roots and exact CORS origins, exercise Core UTXO amount/confirmation conversion, and
+verify traversal-safe content paths plus idempotent atomic persistence.
+
 ## UI tests
 
 - Testing Library for behavior and accessible names, not implementation structure.

@@ -54,6 +54,9 @@ last verified view.
 - Gateway credentials are local secrets with only required RPC permissions/network access.
 - The gateway independently validates requested block hashes and outbound ONO transaction
   semantics. It does not expose generic RPC.
+- Header and block bytes returned by Core are parsed and rebound to the requested hash; blocks
+  must also have a valid Merkle root. Broadcast succeeds only when Core returns the locally
+  computed transaction ID. CORS configuration accepts exact HTTPS or loopback origins only.
 - Monitor aggregate availability/resource saturation without client identifiers, queried
   onion keys, manifest hashes, or raw request logging.
 
@@ -70,6 +73,10 @@ PUT is gated by one-confirmed on-chain commitment and ad-key challenge. Store ex
 by lowercase SHA-256, verify on every ingest, and periodically scrub. Retain inactive blobs
 for at least 90 days; publish capacity/eviction policy. Deletion from the store never alters
 the observable proof and must return an ordinary not-found response without tracking.
+
+The reference store uses a mode-0700 data directory, unpredictable create-new temporary names,
+file synchronization, and atomic rename. Reads recheck both the filename hash and canonical CBOR
+before returning immutable content with an ETag. Corruption fails closed instead of serving bytes.
 
 ## Release procedure
 

@@ -90,6 +90,17 @@ pub const fn slots_for_epoch(start: u32) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ParityVector {
+        network: String,
+        scope: String,
+        tip: u32,
+        epoch_start: Option<u32>,
+        heights: Vec<u32>,
+    }
 
     #[test]
     fn activation_relative_epochs() {
@@ -111,5 +122,37 @@ mod tests {
     #[test]
     fn boundary_is_not_a_slot() {
         assert_eq!(slots_for_epoch(100), Some([101, 102]));
+    }
+
+    #[test]
+    fn shared_browser_parity_vectors_match_native_protocol() {
+        let vectors: Vec<ParityVector> =
+            serde_json::from_str(include_str!("../../../apps/web/src/parity-v1.json")).unwrap();
+        for vector in vectors {
+            let network = match vector.network.as_str() {
+                "mainnet" => Network::Mainnet,
+                "signet" => Network::Signet,
+                value => panic!("unsupported parity network {value}"),
+            };
+            let scope = match vector.scope.as_str() {
+                "hourly" => Scope::Hourly,
+                "daily" => Scope::Daily,
+                "weekly" => Scope::Weekly,
+                "monthly" => Scope::Monthly,
+                value => panic!("unsupported parity scope {value}"),
+            };
+            let epoch = epoch_start(network, scope, vector.tip);
+            let heights = epoch
+                .and_then(slots_for_epoch)
+                .map(|slots| {
+                    slots
+                        .into_iter()
+                        .filter(|height| *height <= vector.tip)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            assert_eq!(epoch, vector.epoch_start);
+            assert_eq!(heights, vector.heights);
+        }
     }
 }

@@ -69,3 +69,12 @@ test('privacy consent persists and local data can be fully reset', async ({ page
   await page.getByRole('button', { name: 'CLEAR LOCAL DATA' }).click();
   await expect(page.getByRole('button', { name: 'PRIVACY MODE' })).toBeVisible();
 });
+
+test('packaged WASM matches the shared native protocol vectors', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'RUN PROTOCOL SELF-TEST' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Native/WASM parity' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('PASSED', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/4 shared native\/WASM vectors matched exactly/)).toBeVisible();
+});

@@ -713,6 +713,9 @@ footer {
   font-size: 52px;
   text-transform: uppercase;
 }
+.parity-dialog {
+  max-width: 620px;
+}
 .evidence-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -4,6 +4,7 @@ import { boardForScope, useScanner, type BoardEntry, type SafetyEntry } from './
 import { Studio } from './Studio';
 import { ProofDialog } from './ProofDialog';
 import { clearAllLocalData, loadPreference, savePreference } from './db';
+import { ParityDialog } from './ParityDialog';
 
 type Scope = 'Hourly' | 'Daily' | 'Weekly' | 'Monthly';
 const scopes: Scope[] = ['Hourly', 'Daily', 'Weekly', 'Monthly'];
@@ -23,6 +24,7 @@ export function App() {
   const [identityFilter, setIdentityFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [viewHistorical, setViewHistorical] = useState(false);
+  const [showParity, setShowParity] = useState(false);
   const scanner = useScanner();
   const live =
     scanner.status === 'ready'
@@ -344,10 +346,14 @@ export function App() {
           onClose={() => setSelected(undefined)}
         />
       )}
+      {showParity && <ParityDialog onClose={() => setShowParity(false)} />}
       <footer>
         <span>ONO / ONION NETWORK OBSERVATORY</span>
         <span>NO TELEMETRY · VERIFY, DON'T TRUST</span>
         <span>AGPL-3.0</span>
+        <button className="text-button" onClick={() => setShowParity(true)}>
+          RUN PROTOCOL SELF-TEST
+        </button>
         <button className="text-button" onClick={() => void clearLocalData()}>
           CLEAR LOCAL DATA
         </button>

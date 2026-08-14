@@ -1,0 +1,38 @@
+[
+  {
+    "network": "mainnet",
+    "networkByte": 0,
+    "scope": "hourly",
+    "scopeByte": 0,
+    "tip": 980645,
+    "epochStart": 980640,
+    "heights": [980641, 980642]
+  },
+  {
+    "network": "mainnet",
+    "networkByte": 0,
+    "scope": "daily",
+    "scopeByte": 1,
+    "tip": 980800,
+    "epochStart": 980784,
+    "heights": [980785, 980786]
+  },
+  {
+    "network": "signet",
+    "networkByte": 1,
+    "scope": "weekly",
+    "scopeByte": 2,
+    "tip": 325100,
+    "epochStart": 325008,
+    "heights": [325009, 325010]
+  },
+  {
+    "network": "signet",
+    "networkByte": 1,
+    "scope": "monthly",
+    "scopeByte": 3,
+    "tip": 323999,
+    "epochStart": null,
+    "heights": []
+  }
+]

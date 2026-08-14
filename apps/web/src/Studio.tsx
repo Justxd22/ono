@@ -551,6 +551,32 @@ export function Studio({
     }
   }
 
+  async function recoverSchedule(id: number) {
+    if (!bridgeSession) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await bridgeRpc<{ id: number; state: string }>(
+        bridgeSession,
+        'bundle.recover',
+        { id },
+      );
+      setBridgeStatus(
+        `Schedule #${result.id} reviewed against Core and moved to ${result.state.toUpperCase()}.`,
+      );
+      const [schedules, events] = await Promise.all([
+        bridgeRpc<BridgeSchedule[]>(bridgeSession, 'bundle.list'),
+        bridgeRpc<BridgeEvent[]>(bridgeSession, 'events.tail', { after_id: 0, limit: 100 }),
+      ]);
+      setBridgeSchedules(schedules);
+      setBridgeEvents(events);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function uploadCreative() {
     const transaction = finalized[uploadRole];
     const store = contentStores.find((item) => item.id === contentStoreId);
@@ -1039,6 +1065,15 @@ export function Studio({
                             onClick={() => void cancelSchedule(item.id)}
                           >
                             CANCEL SCHEDULE
+                          </Button>
+                        )}
+                        {['halted', 'reorged'].includes(item.state) && (
+                          <Button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void recoverSchedule(item.id)}
+                          >
+                            REVIEW &amp; RECOVER ONLY THIS TX
                           </Button>
                         )}
                       </div>

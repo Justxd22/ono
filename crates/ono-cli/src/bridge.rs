@@ -231,6 +231,7 @@ async fn rpc(
         "bundle.list" => serde_json::to_value(list(&state).map_err(internal)?).map_err(internal)?,
         "bundle.cancel" => cancel(&state, &request.params)?,
         "bundle.broadcastNow" => broadcast_now(&state, request.params).await?,
+        "bundle.recover" => recover_schedule(&state, &request.params).await?,
         "events.tail" => {
             serde_json::to_value(events_tail(&state, &request.params).map_err(internal)?)
                 .map_err(internal)?
@@ -621,6 +622,101 @@ async fn broadcast_now(
         .ok_or((StatusCode::BAD_REQUEST, "missing schedule id".into()))?;
     broadcast_schedule(state, id).await.map_err(internal)?;
     Ok(serde_json::json!({ "broadcast": true }))
+}
+
+async fn recover_schedule(
+    state: &BridgeState,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_i64)
+        .ok_or((StatusCode::BAD_REQUEST, "missing schedule id".into()))?;
+    let (txid, raw, role, current_state): (String, String, String, String) = {
+        let connection = Connection::open(&state.database).map_err(internal)?;
+        connection
+            .query_row(
+                "SELECT txid,raw_tx_hex,role,state FROM schedules WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .map_err(internal)?
+    };
+    if !matches!(current_state.as_str(), "halted" | "reorged") {
+        return Err((
+            StatusCode::CONFLICT,
+            "only halted or reorged schedules can be recovered".into(),
+        ));
+    }
+
+    let detail =
+        core_rpc::<serde_json::Value>(state, "getrawtransaction", serde_json::json!([txid, true]))
+            .await
+            .ok();
+    let (next_state, blockhash) = if let Some(detail) = detail {
+        let confirmations = detail
+            .get("confirmations")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0);
+        match confirmations.cmp(&0) {
+            std::cmp::Ordering::Greater => {
+                let blockhash = detail
+                    .get("blockhash")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or((
+                        StatusCode::BAD_GATEWAY,
+                        "confirmed transaction response omitted blockhash".into(),
+                    ))?;
+                ("confirmed", Some(blockhash.to_owned()))
+            }
+            std::cmp::Ordering::Equal => ("broadcast", None),
+            std::cmp::Ordering::Less => {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "transaction is conflicted on the canonical chain".into(),
+                ));
+            }
+        }
+    } else {
+        let transaction: bitcoin::Transaction =
+            bitcoin::consensus::deserialize(&hex::decode(raw).map_err(bad_request)?)
+                .map_err(bad_request)?;
+        if !inputs_remain_unspent_on_chain(state, &transaction)
+            .await
+            .map_err(internal)?
+        {
+            return Err((
+                StatusCode::CONFLICT,
+                "shared inputs are spent on the canonical chain".into(),
+            ));
+        }
+        ("scheduled", None)
+    };
+
+    let connection = Connection::open(&state.database).map_err(internal)?;
+    let changed = connection
+        .execute(
+            "UPDATE schedules SET state=?2, confirmed_blockhash=?3, last_error=NULL
+             WHERE id=?1 AND state=?4",
+            params![id, next_state, blockhash, current_state],
+        )
+        .map_err(internal)?;
+    if changed != 1 {
+        return Err((
+            StatusCode::CONFLICT,
+            "schedule state changed; refresh and review".into(),
+        ));
+    }
+    record_event(
+        &connection,
+        "schedule.recovered",
+        Some(id),
+        Some(&role),
+        next_state,
+        "Operator reviewed the schedule and Core state before recovery",
+    )
+    .map_err(internal)?;
+    Ok(serde_json::json!({ "id": id, "state": next_state }))
 }
 
 async fn scheduler_loop(state: BridgeState) {
@@ -1286,6 +1382,20 @@ mod tests {
         let events = events_tail(&state, &serde_json::json!({})).unwrap();
         assert_eq!(events.last().unwrap().kind, "broadcast.reorged");
         assert!(!events.last().unwrap().message.contains(&"aa".repeat(32)));
+
+        let recovered = recover_schedule(&state, &serde_json::json!({ "id": replacement_id }))
+            .await
+            .unwrap();
+        assert_eq!(recovered["state"], "confirmed");
+        let rows = list(&state).unwrap();
+        assert_eq!(rows[1].state, "confirmed");
+        let events = events_tail(&state, &serde_json::json!({})).unwrap();
+        assert_eq!(events.last().unwrap().kind, "schedule.recovered");
+
+        let error = recover_schedule(&state, &serde_json::json!({ "id": replacement_id }))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::CONFLICT);
 
         task.abort();
         std::fs::remove_file(path).unwrap();

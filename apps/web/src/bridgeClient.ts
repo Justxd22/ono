@@ -12,6 +12,7 @@ export type BridgeMethod =
   | 'bundle.list'
   | 'bundle.cancel'
   | 'bundle.broadcastNow'
+  | 'bundle.recover'
   | 'events.tail'
   | 'tor.fetchDelegation'
   | 'tor.fetchContent';

@@ -24,7 +24,7 @@ operational evidence.
 | P3.1   | Complete | —                                                                  |
 | P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                    |
 | P3.3   | Complete | —                                                                  |
-| P3.4   | Partial  | Real Core regtest lifecycle and operator recovery controls         |
+| P3.4   | Partial  | Real Bitcoin Core regtest lifecycle evidence                       |
 | P4.1   | Partial  | Operational load/abuse testing                                     |
 | P4.2   | Complete | —                                                                  |
 | P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills |

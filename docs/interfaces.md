@@ -135,7 +135,7 @@ type, and anti-CSRF nonce. Methods are allowlisted:
 - `status`, `bitcoin.tip`, `bitcoin.blockHash`, `bitcoin.header`, `bitcoin.block`;
 - `bitcoin.utxos` for explicitly supplied payment addresses;
 - `tor.fetchDelegation`, `tor.fetchContent` with `.onion` and fixed-path restrictions;
-- `bundle.schedule`, `bundle.list`, `bundle.cancel`, `bundle.broadcastNow`;
+- `bundle.schedule`, `bundle.list`, `bundle.cancel`, `bundle.broadcastNow`, `bundle.recover`;
 - `events.tail` with redacted structured events.
 
 It never exposes arbitrary HTTP proxying, filesystem paths, shell execution, wallet RPC,
@@ -148,6 +148,10 @@ header's canonical-chain confirmation count even after the transaction has reach
 Confirmed state. A non-positive count atomically moves the schedule to Reorged, clears the stale
 block hash, and appends a redacted audit event. Conflicting schedules remain halted pending an
 explicit operator review; they are never all released automatically after a reorganization.
+`bundle.recover` accepts exactly one Halted or Reorged schedule ID. It asks Core whether that
+transaction is confirmed or in the mempool and restores the corresponding monitor state. If Core
+does not know it, recovery returns it to Scheduled only after every shared input is still unspent
+on the canonical chain. Any conflicted or canonically spent transaction fails closed.
 
 ## Runtime configuration and registries
 

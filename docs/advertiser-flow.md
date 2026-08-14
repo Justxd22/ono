@@ -127,7 +127,9 @@ in the explicit schedule list needed to audit the signed bundle.
 Confirmed schedules retain the confirming block hash and remain under canonical-chain
 observation. If Core reports that block outside the active chain, the schedule becomes Reorged,
 an audit event is persisted, and automatic broadcasting stays stopped until the operator reviews
-the bundle again. Existing bridge databases are migrated in place without dropping schedules.
+the bundle again. Studio exposes recovery for exactly one reviewed Halted or Reorged transaction;
+the bridge reconciles it with Core and refuses recovery when a shared input is canonically spent.
+Existing bridge databases are migrated in place without dropping schedules.
 The user sees txids, heights, source agreement, and actionable recovery instructions.
 
 ## Mandatory final confirmation

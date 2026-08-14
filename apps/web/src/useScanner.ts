@@ -211,12 +211,7 @@ export function useScanner(): ScannerState {
         });
         const parsed = await parseInWorker(config.network, snapshot, controller.signal);
         const reorg = lastReady.current
-          ? snapshot.tip.height < lastReady.current.snapshot.tip.height ||
-            snapshot.blocks.some((block) =>
-              lastReady.current?.snapshot.blocks.some(
-                (previous) => previous.height === block.height && previous.hash !== block.hash,
-              ),
-            )
+          ? detectChainReorganization(lastReady.current.snapshot, snapshot)
           : false;
         const ready: ReadyScannerState = {
           status: 'ready',
@@ -353,6 +348,13 @@ export function parseInWorker(
 
 export function boardForScope(state: ReadyScannerState, scope: OnoScope): BoardEntry[] {
   return state.boards[`${scope}:${state.snapshot.epochs[scope]}`] ?? [];
+}
+
+export function detectChainReorganization(previous: ScanSnapshot, next: ScanSnapshot): boolean {
+  if (next.tip.height < previous.tip.height) return true;
+  return next.blocks.some((block) =>
+    previous.blocks.some((prior) => prior.height === block.height && prior.hash !== block.hash),
+  );
 }
 
 async function loadPolicy<T>(

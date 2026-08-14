@@ -17,7 +17,7 @@ operational evidence.
 | P1.1   | Complete | —                                                                       |
 | P1.2   | Complete | —                                                                       |
 | P1.3   | Complete | —                                                                       |
-| P2.1   | Partial  | Broaden deterministic failure/reorg fixtures                            |
+| P2.1   | Complete | —                                                                       |
 | P2.2   | Complete | —                                                                       |
 | P2.3   | Partial  | i18n/RTL shell and full visual state-story suite                        |
 | P2.4   | Partial  | Isolated raster-media rendering; v1 text creative is complete           |
@@ -66,7 +66,7 @@ native/WASM parity runner. Acceptance: byte-identical vector results in supporte
 
 ## Phase 2 — independent explorer
 
-### P2.1 Sources and header chain — partial
+### P2.1 Sources and header chain — complete
 
 Implement official/Esplora adapters, 2-of-3 coordinator, pinned checkpoints, header PoW/
 difficulty/linkage, raw-block/Merkle checks, aborts/limits, and fault diagnostics.

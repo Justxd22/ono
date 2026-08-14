@@ -125,6 +125,68 @@ describe('scanCurrentSlots', () => {
     expect(snapshot.blocks).toHaveLength(2);
     expect(rawBlockSpies.every((spy) => spy.mock.calls.length === 0)).toBe(true);
   });
+
+  it('ignores corrupt cached bytes and saves a verified provider fallback', async () => {
+    const block = new Uint8Array(81);
+    block[0] = 3;
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('one', 980_642, blockHash, block),
+      new MockSource('two', 980_642, blockHash, block),
+    ];
+    const save = vi.fn();
+    const snapshot = await scanCurrentSlots(
+      'mainnet',
+      sources,
+      undefined,
+      {
+        height: 980_640,
+        header: block.slice(0, 80),
+        epochBoundaryHeight: 979_776,
+        epochBoundaryHeader: block.slice(0, 80),
+      },
+      { load: async () => new Uint8Array([9, 9, 9]), save },
+    );
+    expect(snapshot.blocks).toHaveLength(2);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('records a malformed agreeing source and succeeds from the next provider', async () => {
+    const block = new Uint8Array(81);
+    block[0] = 4;
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('malformed', 980_642, blockHash, new Uint8Array(81)),
+      new MockSource('one', 980_642, blockHash, block),
+      new MockSource('two', 980_642, blockHash, block),
+    ];
+    const snapshot = await scanCurrentSlots('mainnet', sources, undefined, {
+      height: 980_640,
+      header: block.slice(0, 80),
+      epochBoundaryHeight: 979_776,
+      epochBoundaryHeader: block.slice(0, 80),
+    });
+    expect(snapshot.blocks).toHaveLength(2);
+    expect(snapshot.sourceFailures.some((failure) => failure.sourceId === 'malformed')).toBe(true);
+  });
+
+  it('fails closed when the activation checkpoint does not match quorum', async () => {
+    const block = new Uint8Array(81);
+    block[0] = 5;
+    const blockHash = await displayedHeaderHash(block);
+    const sources = [
+      new MockSource('one', 980_642, blockHash, block),
+      new MockSource('two', 980_642, blockHash, block),
+    ];
+    await expect(
+      scanCurrentSlots('mainnet', sources, undefined, {
+        height: 980_640,
+        header: new Uint8Array(80),
+        epochBoundaryHeight: 979_776,
+        epochBoundaryHeader: new Uint8Array(80),
+      }),
+    ).rejects.toThrow(/checkpoint.*quorum/i);
+  });
 });
 
 describe('scanEpochSlots', () => {

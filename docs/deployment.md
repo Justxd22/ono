@@ -83,6 +83,13 @@ noncanonical blobs move into the mode-0700 `.quarantine` directory with collisio
 The startup report states the verified and quarantined counts and the recovery location. Scrubbing
 does not delete quarantined material; operators inspect and remove it according to incident policy.
 
+Capacity eviction is off by default. Operators may set `--max-bytes` on `ono content-store`; the
+store then removes least-recently-read blobs only after `--minimum-retention-days` (default and
+hard floor: 90 days) has elapsed. Successful GETs refresh the inactivity timestamp. Enforcement
+runs after startup scrubbing, never touches `.quarantine`, and prints the exact blob/byte count plus
+an explicit warning that removal is not recoverable from that store. Replication/backups remain the
+operator's responsibility.
+
 ## Release procedure
 
 1. Green full release matrix and resolved security gate.

@@ -26,7 +26,7 @@ operational evidence.
 | P3.3   | Partial  | Animated UR PSBT transport; Base64/file and direct wallets are complete |
 | P3.4   | Partial  | Regtest restart, confirmation, conflict, and reorg scenario coverage    |
 | P4.1   | Complete | Operational load/abuse testing                                          |
-| P4.2   | Partial  | Capacity-aware retention/eviction operation                             |
+| P4.2   | Complete | —                                                                       |
 | P4.3   | Partial  | Automated SBOM, provenance, reproducibility, backup/restore drills      |
 | P5.1   | External | 30-day/100-bundle Signet soak evidence                                  |
 | P5.2   | External | Independent security review and finding resolution                      |
@@ -115,7 +115,7 @@ scheduler, conflict monitoring, and redacted event UI.
 Implement bounded Core-backed endpoints, burn-aware broadcast, caching/CORS/rate limits,
 and statelessness tests proving no ad list/index exists.
 
-### P4.2 Content store and signed policy — partial
+### P4.2 Content store and signed policy — complete
 
 Implement one-confirmation/challenge upload, hash store/retention, signed endpoint registry,
 safety-list warning model, sequence/expiry/rollback protection, and recovery keys.

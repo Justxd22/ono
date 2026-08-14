@@ -34,6 +34,12 @@ pub struct ContentStoreArgs {
     allow_origin: String,
     #[arg(long, default_value_t = 8081)]
     port: u16,
+    /// Optional content capacity cap. Eviction is disabled when omitted.
+    #[arg(long)]
+    max_bytes: Option<u64>,
+    /// Minimum inactivity age before a blob is eligible for capacity eviction.
+    #[arg(long, default_value_t = 90)]
+    minimum_retention_days: u64,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -63,6 +69,9 @@ struct StoreState {
 
 pub async fn run(args: ContentStoreArgs) -> Result<(), Box<dyn std::error::Error>> {
     validate_origin(&args.allow_origin)?;
+    if args.minimum_retention_days < 90 {
+        return Err("minimum-retention-days cannot be below the v1 90-day floor".into());
+    }
     std::fs::create_dir_all(&args.root)?;
     restrict_root_permissions(&args.root)?;
     let scrub = scrub_content_root(&args.root)?;
@@ -72,6 +81,15 @@ pub async fn run(args: ContentStoreArgs) -> Result<(), Box<dyn std::error::Error
         scrub.quarantined,
         args.root.join(".quarantine").display()
     );
+    if let Some(max_bytes) = args.max_bytes {
+        let eviction = enforce_capacity(&args.root, max_bytes, args.minimum_retention_days)?;
+        if eviction.removed > 0 {
+            println!(
+                "Capacity eviction permanently removed {} inactive blobs ({} bytes); this is not recoverable from the content store",
+                eviction.removed, eviction.bytes
+            );
+        }
+    }
     let allowed_origin: HeaderValue = args.allow_origin.parse()?;
     let state = StoreState {
         network: args.network.protocol(),
@@ -118,7 +136,7 @@ async fn get_content(
     Path(hash): Path<String>,
 ) -> Result<Content, StoreError> {
     let path = content_path(&state.root, &hash)?;
-    let bytes = std::fs::read(path).map_err(|error| {
+    let bytes = std::fs::read(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             StoreError::not_found()
         } else {
@@ -130,6 +148,9 @@ async fn get_content(
     }
     ManifestV1::parse_canonical(&bytes)
         .map_err(|_| StoreError::internal("stored content is not canonical"))?;
+    if let Ok(file) = std::fs::File::open(&path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
     Ok(Content { bytes, hash })
 }
 
@@ -289,6 +310,12 @@ struct ScrubReport {
     quarantined: usize,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EvictionReport {
+    removed: usize,
+    bytes: u64,
+}
+
 fn scrub_content_root(root: &FilePath) -> Result<ScrubReport, std::io::Error> {
     let quarantine = root.join(".quarantine");
     let mut report = ScrubReport::default();
@@ -328,6 +355,45 @@ fn scrub_content_root(root: &FilePath) -> Result<ScrubReport, std::io::Error> {
         let destination = quarantine.join(format!("{safe_name}-{}", hex::encode(suffix)));
         std::fs::rename(path, destination)?;
         report.quarantined += 1;
+    }
+    Ok(report)
+}
+
+fn enforce_capacity(
+    root: &FilePath,
+    max_bytes: u64,
+    minimum_retention_days: u64,
+) -> Result<EvictionReport, std::io::Error> {
+    let retention_seconds = minimum_retention_days.saturating_mul(86_400);
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(Duration::from_secs(retention_seconds))
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+    let mut total = 0_u64;
+    let mut eligible = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let metadata = entry.metadata()?;
+        total = total.saturating_add(metadata.len());
+        let modified = metadata
+            .modified()
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if modified <= cutoff {
+            eligible.push((modified, entry.path(), metadata.len()));
+        }
+    }
+    eligible.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    let mut report = EvictionReport::default();
+    for (_, path, bytes) in eligible {
+        if total <= max_bytes {
+            break;
+        }
+        std::fs::remove_file(path)?;
+        total = total.saturating_sub(bytes);
+        report.removed += 1;
+        report.bytes = report.bytes.saturating_add(bytes);
     }
     Ok(report)
 }
@@ -494,5 +560,49 @@ mod tests {
         std::fs::remove_file(valid).unwrap();
         std::fs::remove_dir(quarantine).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn capacity_eviction_respects_age_and_oldest_first_order() {
+        let root = std::env::temp_dir().join(format!("ono-evict-test-{}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let first = canonical_test_manifest("First service");
+        let second = canonical_test_manifest("Second service");
+        let first_path = root.join(hex::encode(Sha256::digest(&first)));
+        let second_path = root.join(hex::encode(Sha256::digest(&second)));
+        std::fs::write(&first_path, &first).unwrap();
+        std::fs::write(&second_path, &second).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(91 * 86_400);
+        let older = old - Duration::from_secs(86_400);
+        std::fs::File::open(&first_path)
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+        std::fs::File::open(&second_path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let report = enforce_capacity(&root, second.len() as u64, 90).unwrap();
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.bytes, first.len() as u64);
+        assert!(!first_path.exists());
+        assert!(second_path.exists());
+        std::fs::remove_file(second_path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    fn canonical_test_manifest(title: &str) -> Vec<u8> {
+        ManifestV1 {
+            title: title.into(),
+            summary: "Canonical content".into(),
+            description: String::new(),
+            category: 0,
+            tags: vec![],
+            languages: vec!["en".into()],
+            icon: None,
+            banner: None,
+        }
+        .encode_canonical()
+        .unwrap()
     }
 }

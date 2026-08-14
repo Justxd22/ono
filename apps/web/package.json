@@ -9,7 +9,9 @@
     "build": "tsc -b && vite build",
     "lint": "tsc -b --pretty false",
     "typecheck": "tsc -b --pretty false",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "storybook": "STORYBOOK_DISABLE_TELEMETRY=1 storybook dev -p 6006 --no-open",
+    "build:storybook": "STORYBOOK_DISABLE_TELEMETRY=1 storybook build --output-dir storybook-static"
   },
   "dependencies": {
     "@ngraveio/bc-ur": "1.1.13",
@@ -26,10 +28,13 @@
     "react-i18next": "17.0.11"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "10.5.8",
+    "@storybook/react-vite": "10.5.8",
     "@types/qrcode": "1.5.6",
     "@types/react": "19.1.16",
     "@types/react-dom": "19.1.9",
     "@vitejs/plugin-react": "5.0.2",
+    "storybook": "10.5.8",
     "typescript": "5.9.2",
     "vite": "7.1.5",
     "vite-plugin-node-polyfills": "0.28.0",

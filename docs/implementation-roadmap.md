@@ -19,7 +19,7 @@ operational evidence.
 | P1.3   | Complete | —                                                               |
 | P2.1   | Complete | —                                                               |
 | P2.2   | Complete | —                                                               |
-| P2.3   | Partial  | Full visual state-story suite                                   |
+| P2.3   | Complete | —                                                               |
 | P2.4   | Complete | —                                                               |
 | P3.1   | Complete | —                                                               |
 | P3.2   | Partial  | Real Bitcoin Core regtest replacement scenarios                 |
@@ -76,7 +76,7 @@ difficulty/linkage, raw-block/Merkle checks, aborts/limits, and fault diagnostic
 Version Dexie schemas, compute/deduplicate eight-slot set, atomic snapshots, bounded caches,
 offline/frozen state, reorg rollback, and previous-epoch on-demand scan.
 
-### P2.3 Observatory UI — partial
+### P2.3 Observatory UI — complete
 
 Implement tokens, fonts, logo, routes, board/detail/proof views, source/privacy controls,
 top three, filters, responsive cards, accessibility, i18n shell, and state stories.

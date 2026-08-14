@@ -85,3 +85,10 @@ The checked-in Playwright smoke suite runs the production build in Chromium and 
 asserts keyboard entry to main content, the advertiser route, PWA registration and manifest,
 reduced-motion behavior, and absence of cookies while Bitcoin transports are deterministically
 stubbed. Run it with `pnpm test:e2e` after installing both Playwright browsers.
+
+The checked-in Storybook catalog covers scanning, verified-empty, frozen, reorganization, shared
+button/status/warning states, empty advertiser Studio in both writing directions, sanitized and
+rejected creative media, and animated PSBT QR transport. `pnpm storybook` opens the local catalog;
+`pnpm build:storybook` performs the telemetry-disabled static compile used by CI. The a11y addon is
+configured to treat violations as errors when component tests are run, while the production-shell
+Playwright suite remains the automated axe gate in this repository.

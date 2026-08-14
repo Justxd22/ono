@@ -31,6 +31,7 @@ jobs:
       - run: git diff --exit-code -- apps/web/src/ono-wasm
       - run: pnpm check:reproducible
       - run: pnpm check
+      - run: pnpm build:storybook
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   browser:

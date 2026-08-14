@@ -12,6 +12,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && cargo test --workspace",
     "test:e2e": "playwright test",
+    "storybook": "pnpm --filter @ono/web storybook",
+    "build:storybook": "pnpm --filter @ono/web build:storybook",
     "package:static": "./scripts/package-static.sh",
     "check:reproducible": "./scripts/check-reproducible-static.sh",
     "format": "prettier --write . && cargo fmt --all",

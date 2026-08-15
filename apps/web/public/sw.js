@@ -4,6 +4,7 @@ const BRAND_ASSETS = [
   '/brand/ono-mark-64.png',
   '/brand/ono-mark-192.png',
   '/brand/ono-mark-512.png',
+  '/brand/hero-signal.png',
 ];
 const SHELL = ['/', '/manifest.webmanifest', ...BRAND_ASSETS];
 

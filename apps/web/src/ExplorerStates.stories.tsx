@@ -17,109 +17,86 @@ function ExplorerStateStory({ state }: { state: ExplorerState }) {
           ]
         : undefined;
   return (
-    <main>
-      <section className="hero">
-        <div className="hero-content">
-          <p className="eyebrow">
-            <span className="pulse" /> BITCOIN-BACKED ADVERTISING OBSERVATORY
-          </p>
-          <h1>
-            The burn is
-            <br />
-            <span>the signal.</span>
-          </h1>
-          <p className="lede">
-            Independently verify onion advertisements burned into Bitcoin blocks.
-          </p>
-          <div className="hero-badges">
-            <span className="hero-badge">
-              <span className="status-dot status-dot--verified" /> 2-OF-3 QUORUM
+    <div className="app-shell" data-scanner-status={state === 'scanning' ? 'loading' : 'ready'}>
+      <div className="observatory-backdrop" aria-hidden="true">
+        <div className="bg-gradient-orbs" />
+        <div className="bg-pulse-wipe" />
+        <div className="bg-grid-matrix" />
+      </div>
+      <main>
+        <section className="hero">
+          <div className="hero-content">
+            <h1>
+              The burn is
+              <br />
+              <span>the signal.</span>
+            </h1>
+            <p className="lede">
+              Independently verify onion advertisements burned into Bitcoin blocks.
+            </p>
+            {warning && (
+              <div className="warning">
+                <strong>{warning[0]}</strong> {warning[1]}
+              </div>
+            )}
+          </div>
+          <aside className="hero-telemetry-visual" aria-hidden="true">
+            <div className="hero-onion-emblem">
+              <img
+                className="hero-onion-img"
+                src="/brand/ono-mark-512.png"
+                alt="ONO Onion Emblem"
+                width={220}
+                height={220}
+              />
+            </div>
+          </aside>
+        </section>
+        <Panel className="scan-rail">
+          <div>
+            <span className="label">CURRENT EPOCH</span>
+            <strong>#900,144</strong>
+          </div>
+          <div className="scan-track">
+            <i />
+            <span>
+              {state === 'scanning' ? 'FETCHING SLOT BLOCKS' : '2 / 2 SLOT BLOCKS VERIFIED'}
             </span>
-            <span className="hero-badge">BOUNDED 8-SLOT SCAN</span>
-            <span className="hero-badge">ZERO AD INDEXERS</span>
           </div>
-          {warning && (
-            <div className="warning">
-              <strong>{warning[0]}</strong> {warning[1]}
-            </div>
-          )}
-        </div>
-        <aside className="hero-telemetry-visual" aria-hidden="true">
-          <div className="hero-visual-frame">
-            <img
-              className="hero-radar-img"
-              src="/brand/hero-signal.jpg"
-              alt=""
-              width={340}
-              height={340}
-            />
-            <div className="hero-visual-overlay">
-              <div className="radar-header">
-                <span className="label" style={{ color: 'var(--cyan)' }}>RADAR // ACTIVE</span>
-                <span className="status-dot status-dot--scanning" />
-              </div>
-              <div className="radar-footer">
-                <span className="code" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                  SLOT: MAX 8 BLKS
-                </span>
-                <span className="code" style={{ fontSize: 10, color: 'var(--ember)' }}>
-                  SIGNAL: OPTIMAL
-                </span>
-              </div>
+          <div>
+            <span className="label">CHAIN TIP</span>
+            <strong>#900,150</strong>
+          </div>
+          <div>
+            <span className="label">STATE</span>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <StatusDot
+                state={
+                  state === 'frozen' ? 'warning' : state === 'scanning' ? 'scanning' : 'verified'
+                }
+              />
+              <strong>{state.toUpperCase()}</strong>
             </div>
           </div>
-        </aside>
-      </section>
-      <Panel className="scan-rail">
-        <div>
-          <span className="label">CURRENT EPOCH</span>
-          <strong>#900,144</strong>
-        </div>
-        <div className="scan-track">
-          <i />
-          <span>
-            {state === 'scanning' ? 'FETCHING SLOT BLOCKS' : '2 / 2 SLOT BLOCKS VERIFIED'}
-          </span>
-        </div>
-        <div>
-          <span className="label">CHAIN TIP</span>
-          <strong>#900,151</strong>
-        </div>
-        <div>
-          <span className="label">STATUS</span>
-          <strong>
-            <StatusDot
-              state={
-                state === 'frozen' ? 'warning' : state === 'scanning' ? 'scanning' : 'verified'
-              }
-            />{' '}
-            {state.toUpperCase()}
-          </strong>
-        </div>
-      </Panel>
-      <section className="board-heading">
-        <div>
-          <p className="eyebrow">LIVE BOARD / DAILY</p>
-          <h2>Observed burns</h2>
-        </div>
-      </section>
-      <Panel className="table-panel">
-        <div className="table-head">
-          <span>RANK / SERVICE</span>
-          <span>BURN</span>
-          <span>EVIDENCE</span>
-        </div>
-        <div className="board-state">
-          {state === 'scanning' ? (
-            <>
-              <span className="pulse" /> Verifying blocks locally…
-            </>
-          ) : (
-            'No valid ONO records were found in the current daily slots.'
-          )}
-        </div>
-      </Panel>
-    </main>
+        </Panel>
+        <Panel className="table-panel">
+          <div className="table-head">
+            <span>Rank / Service</span>
+            <span>Burn</span>
+            <span>Evidence</span>
+          </div>
+          <div className="board-state">
+            {state === 'scanning' ? (
+              <>
+                <span className="pulse" /> Verifying blocks locally…
+              </>
+            ) : (
+              'No valid ONO records were found in the current daily slots.'
+            )}
+          </div>
+        </Panel>
+      </main>
+    </div>
   );
 }
 

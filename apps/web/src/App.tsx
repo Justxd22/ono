@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Panel, StatusDot } from '@ono/ui';
 import { boardForScope, useScanner, type BoardEntry, type SafetyEntry } from './useScanner';
 import { Studio } from './Studio';
@@ -23,15 +23,14 @@ export function App() {
   const { t, i18n } = useTranslation();
   const [scope, setScope] = useState<Scope>('Weekly');
   const [studio, setStudio] = useState(false);
-  const [privacy, setPrivacy] = useState(true);
-  const [selected, setSelected] = useState<BoardEntry>();
-  const [identityFilter, setIdentityFilter] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [viewHistorical, setViewHistorical] = useState(false);
+  const [identityFilter, setIdentityFilter] = useState('');
+  const [selected, setSelected] = useState<BoardEntry | undefined>();
+  const [copiedKey, setCopiedKey] = useState<string | undefined>();
   const [showParity, setShowParity] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string>();
+  const [privacy, setPrivacy] = useState(true);
   const scanner = useScanner();
-
   const live =
     scanner.status === 'ready'
       ? scanner
@@ -91,6 +90,46 @@ export function App() {
     window.location.reload();
   }
 
+  const [wiping, setWiping] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const prevTipHeight = useRef<number | undefined>(undefined);
+  const wipeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const triggerWipe = useCallback(() => {
+    setWiping(true);
+    if (wipeTimeoutRef.current) clearTimeout(wipeTimeoutRef.current);
+    wipeTimeoutRef.current = setTimeout(() => {
+      setWiping(false);
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    function handleScroll() {
+      setIsScrolled(window.scrollY > 8);
+    }
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    if (scanner.status === 'loading' || scanner.status === 'frozen') {
+      triggerWipe();
+    }
+  }, [scanner.status, triggerWipe]);
+
+  useEffect(() => {
+    const tipHeight = live?.snapshot.tip.height;
+    if (
+      tipHeight !== undefined &&
+      prevTipHeight.current !== undefined &&
+      tipHeight !== prevTipHeight.current
+    ) {
+      triggerWipe();
+    }
+    prevTipHeight.current = tipHeight;
+  }, [live?.snapshot.tip.height, triggerWipe]);
+
   function handleCopy(text: string) {
     void navigator.clipboard.writeText(text);
     setCopiedKey(text);
@@ -98,42 +137,22 @@ export function App() {
   }
 
   return (
-    <div className="app-shell" id="top">
-      <header className="topbar">
+    <div
+      className="app-shell"
+      id="top"
+      data-scanner-status={scanner.status}
+      data-wiping={wiping ? 'true' : 'false'}
+    >
+      <div className="observatory-backdrop" aria-hidden="true">
+        <div className="bg-gradient-orbs" />
+        <div className="bg-pulse-wipe" />
+        <div className="bg-grid-matrix" />
+      </div>
+      <header className={`topbar ${isScrolled ? 'topbar--pill' : ''}`}>
         <a className="brand" href="#top" aria-label="ONO home">
           <img className="brand-mark" src="/brand/ono-mark-64.png" alt="ONO Logo" />
           <span className="brand-wordmark">ONO</span>
         </a>
-        <div className="network">
-          <StatusDot
-            state={
-              scanner.status === 'frozen'
-                ? 'warning'
-                : scanner.status === 'ready'
-                  ? 'verified'
-                  : 'scanning'
-            }
-          />
-          <span>{live?.snapshot.network.toUpperCase() ?? t('connecting')}</span>
-          <span className="muted">
-            {scanner.status === 'ready'
-              ? t('quorumVerified')
-              : scanner.status === 'frozen'
-                ? t('quorumLost')
-                : t('scanning')}
-          </span>
-        </div>
-        <label className="locale-picker">
-          <span className="label">{t('locale')}</span>
-          <select
-            value={i18n.language === 'ar' ? 'ar' : 'en'}
-            onChange={(event) => changeLocale(event.target.value as AppLocale)}
-            aria-label={t('locale')}
-          >
-            <option value="en">EN</option>
-            <option value="ar">العربية</option>
-          </select>
-        </label>
         <nav aria-label={t('primary')}>
           <Button className={!studio ? 'active' : ''} onClick={() => setStudio(false)}>
             {t('observe')}
@@ -154,22 +173,12 @@ export function App() {
           <>
             <section className="hero">
               <div className="hero-content">
-                <p className="eyebrow">
-                  <span className="pulse" /> {t('heroEyebrow')}
-                </p>
                 <h1>
                   {t('heroLine1')}
                   <br />
                   <span>{t('heroLine2')}</span>
                 </h1>
                 <p className="lede">{t('heroLede')}</p>
-                <div className="hero-badges">
-                  <span className="hero-badge">
-                    <span className="status-dot status-dot--verified" /> 2-OF-3 QUORUM
-                  </span>
-                  <span className="hero-badge">BOUNDED 8-SLOT SCAN</span>
-                  <span className="hero-badge">ZERO AD INDEXERS</span>
-                </div>
                 <div className="warning">{t('burnWarning')}</div>
                 {scanner.status === 'frozen' && (
                   <div className="warning">
@@ -184,58 +193,17 @@ export function App() {
                 )}
               </div>
               <aside className="hero-telemetry-visual" aria-hidden="true">
-                <div className="hero-visual-frame">
+                <div className="hero-onion-emblem">
                   <img
-                    className="hero-radar-img"
-                    src="/brand/hero-signal.jpg"
-                    alt=""
-                    width={340}
-                    height={340}
+                    className="hero-onion-img"
+                    src="/brand/ono-mark-512.png"
+                    alt="ONO Onion Emblem"
+                    width={220}
+                    height={220}
                   />
-                  <div className="hero-visual-overlay">
-                    <div className="radar-header">
-                      <span className="label" style={{ color: 'var(--cyan)' }}>RADAR // ACTIVE</span>
-                      <span className="status-dot status-dot--scanning" />
-                    </div>
-                    <div className="radar-footer">
-                      <span className="code" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                        SLOT: MAX 8 BLKS
-                      </span>
-                      <span className="code" style={{ fontSize: 10, color: 'var(--ember)' }}>
-                        SIGNAL: OPTIMAL
-                      </span>
-                    </div>
-                  </div>
                 </div>
               </aside>
             </section>
-
-            <div className="scope-tabs" role="tablist" aria-label={t('scopeLabel')}>
-              {scopes.map((item) => (
-                <button
-                  role="tab"
-                  aria-selected={scope === item}
-                  key={item}
-                  onClick={() => {
-                    setScope(item);
-                    setShowAll(false);
-                    setViewHistorical(false);
-                  }}
-                >
-                  {t(scopeKeys[item])}
-                  <small>
-                    {item === 'Hourly'
-                      ? '6'
-                      : item === 'Daily'
-                        ? '144'
-                        : item === 'Weekly'
-                          ? '1,008'
-                          : '4,320'}{' '}
-                    {t('blocks')}
-                  </small>
-                </button>
-              ))}
-            </div>
 
             <Panel className="scan-rail">
               <div>
@@ -267,6 +235,33 @@ export function App() {
                 <strong>{live ? new Date(live.verifiedAt).toLocaleTimeString() : '—'}</strong>
               </div>
             </Panel>
+
+            <div className="scope-tabs" role="tablist" aria-label={t('scopeLabel')}>
+              {scopes.map((item) => (
+                <button
+                  role="tab"
+                  aria-selected={scope === item}
+                  key={item}
+                  onClick={() => {
+                    setScope(item);
+                    setShowAll(false);
+                    setViewHistorical(false);
+                  }}
+                >
+                  {t(scopeKeys[item])}
+                  <small>
+                    {item === 'Hourly'
+                      ? '6'
+                      : item === 'Daily'
+                        ? '144'
+                        : item === 'Weekly'
+                          ? '1,008'
+                          : '4,320'}{' '}
+                    {t('blocks')}
+                  </small>
+                </button>
+              ))}
+            </div>
 
             <section className="board-heading">
               <div>
@@ -451,6 +446,17 @@ export function App() {
         <button className="text-button" onClick={() => void clearLocalData()}>
           {t('clearData')}
         </button>
+        <label className="locale-picker">
+          <span className="label">{t('locale')}</span>
+          <select
+            value={i18n.language === 'ar' ? 'ar' : 'en'}
+            onChange={(event) => changeLocale(event.target.value as AppLocale)}
+            aria-label={t('locale')}
+          >
+            <option value="en">EN</option>
+            <option value="ar">العربية</option>
+          </select>
+        </label>
       </footer>
     </div>
   );

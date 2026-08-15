@@ -17,7 +17,7 @@
 /* 2. Design Tokens & Color System */
 :root {
   color-scheme: dark;
-  
+
   /* Color Tokens (Normative in docs/design.md) */
   --canvas: #080811;
   --surface: #0e0e19;
@@ -53,7 +53,8 @@
 
   /* Typography Stacks */
   --font-display: 'Jersey 10', system-ui, -apple-system, sans-serif;
-  --font-body: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-body:
+    'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -80,29 +81,111 @@ body {
   color: var(--text);
   background-color: var(--canvas);
   background-image: 
-    radial-gradient(circle at 80% -10%, rgba(184, 105, 255, 0.15) 0%, transparent 45%),
-    radial-gradient(circle at 10% 50%, rgba(255, 135, 8, 0.06) 0%, transparent 35%),
-    radial-gradient(circle at 90% 80%, rgba(80, 217, 255, 0.08) 0%, transparent 40%),
-    linear-gradient(180deg, rgba(8, 8, 17, 0.4) 0%, var(--canvas) 100%);
+    radial-gradient(ellipse 90% 55% at 50% -8%, rgba(184, 105, 255, 0.22) 0%, rgba(100, 35, 190, 0.08) 50%, transparent 80%),
+    radial-gradient(circle at 50% 100%, rgba(132, 56, 255, 0.08) 0%, transparent 50%),
+    linear-gradient(180deg, #0d0818 0%, var(--canvas) 60%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  position: relative;
 }
 
-/* Subtle Network Lattice Grid Overlay */
-body::before {
-  content: '';
+/* Observatory Backdrop Container */
+.observatory-backdrop {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.18;
+  overflow: hidden;
+}
+
+/* Layer 1: Deep Purple Ambient Base */
+.bg-gradient-orbs {
+  position: absolute;
+  inset: 0;
   background-image:
-    linear-gradient(var(--line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: radial-gradient(ellipse at 50% 30%, black 20%, transparent 85%);
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(184, 105, 255, 0.25) 0%, rgba(120, 45, 210, 0.08) 40%, transparent 75%),
+    radial-gradient(circle at 80% 60%, rgba(145, 60, 255, 0.09) 0%, transparent 50%),
+    radial-gradient(circle at 20% 80%, rgba(100, 30, 200, 0.08) 0%, transparent 50%);
+  animation: purple-glow-breathe 12s ease-in-out infinite alternate;
+}
+
+@keyframes purple-glow-breathe {
+  0% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+/* Layer 2: AthleteIQ-Style Pink Pulse Scan Wipe (Top to Bottom)
+   Travels through the ENTIRE viewport from above top to below bottom without early cancellation */
+.bg-pulse-wipe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 50vh;
+  pointer-events: none;
+  filter: blur(45px);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(241, 3, 156, 0.15) 20%,
+    rgba(241, 3, 156, 0.85) 46%,
+    #ffffff 50%,
+    rgba(255, 110, 210, 0.85) 54%,
+    rgba(241, 3, 156, 0.15) 80%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 100px rgba(241, 3, 156, 0.8),
+    0 0 40px rgba(184, 105, 255, 0.6);
+  width: 100%;
+  opacity: 0;
+  transform: translateY(-50vh);
+  transition: opacity 0.3s ease;
+  z-index: 1;
+}
+
+/* Active during major scanning / loading / event state with guaranteed full sweep */
+[data-wiping='true'] .bg-pulse-wipe,
+.observatory-backdrop.is-wiping .bg-pulse-wipe {
+  opacity: 1;
+  animation: pulseWipeFullViewport 3.4s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+
+@keyframes pulseWipeFullViewport {
+  0% {
+    transform: translateY(-50vh);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(125vh);
+    opacity: 0;
+  }
+}
+
+/* Layer 3: Clean, Simple Square Grid (Consistent across full screen) */
+.bg-grid-matrix {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(184, 105, 255, 0.12) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(184, 105, 255, 0.12) 1px, transparent 1px);
+  background-size: 40px 40px;
+  background-position: 0 0;
+  z-index: 2;
 }
 
 /* Custom High-Tech Scrollbar */
@@ -157,7 +240,12 @@ body::before {
 }
 
 /* 5. Typography Primitives */
-h1, h2, h3, h4, h5, h6 {
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
   font-family: var(--font-display);
   font-weight: 400;
   margin: 0;
@@ -166,7 +254,10 @@ h1, h2, h3, h4, h5, h6 {
   text-transform: uppercase;
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -209,7 +300,9 @@ samp {
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--line);
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .ono-panel::after {
@@ -321,7 +414,8 @@ samp {
 }
 
 @keyframes pulse-glow {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
     transform: scale(1);
   }
@@ -358,6 +452,68 @@ samp {
   top: 0;
   z-index: 100;
   gap: 16px;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  border-radius: 0;
+  box-shadow: none;
+  transition:
+    top 0.14s ease-out,
+    width 0.14s ease-out,
+    max-width 0.14s ease-out,
+    min-height 0.14s ease-out,
+    padding 0.14s ease-out,
+    margin 0.14s ease-out,
+    border-radius 0.14s ease-out,
+    border-color 0.14s ease-out,
+    background-color 0.14s ease-out,
+    box-shadow 0.14s ease-out;
+}
+
+/* Dynamic Floating Pill Navbar upon scrolling down */
+.topbar--pill {
+  top: 14px;
+  width: min(1080px, calc(100% - 32px));
+  max-width: 1080px;
+  min-height: 56px;
+  padding: 0 20px;
+  margin: 0 auto;
+  border-radius: 9999px;
+  border: 1px solid rgba(184, 105, 255, 0.35);
+  background: rgba(14, 14, 25, 0.90);
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.75),
+    0 0 28px rgba(184, 105, 255, 0.22);
+}
+
+.topbar--pill .brand-mark {
+  width: 32px;
+  height: 32px;
+}
+
+.topbar--pill .brand-wordmark {
+  font-size: 30px;
+}
+
+.topbar--pill .network {
+  padding: 4px 12px;
+  font-size: 11px;
+  border-radius: 9999px;
+  clip-path: none;
+}
+
+.topbar--pill .locale-picker select {
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 9999px;
+  clip-path: none;
+}
+
+.topbar--pill nav button {
+  padding: 6px 14px;
+  font-size: 13px;
+  border-radius: 9999px;
+  clip-path: none;
 }
 
 .brand {
@@ -376,7 +532,11 @@ samp {
   object-fit: contain;
   image-rendering: pixelated;
   filter: drop-shadow(0 0 12px rgba(184, 105, 255, 0.45));
-  transition: transform 0.2s ease, filter 0.2s ease;
+  transition:
+    width 0.14s ease-out,
+    height 0.14s ease-out,
+    transform 0.14s ease-out,
+    filter 0.14s ease-out;
 }
 
 .brand:hover .brand-mark {
@@ -391,6 +551,7 @@ samp {
   letter-spacing: 0.05em;
   color: var(--text);
   transform: translateY(2px);
+  transition: font-size 0.14s ease-out;
 }
 
 .network {
@@ -404,6 +565,7 @@ samp {
   background: var(--surface);
   border: 1px solid var(--line);
   clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  transition: all 0.14s ease-out;
 }
 
 .locale-picker {
@@ -421,7 +583,7 @@ samp {
   font-size: 12px;
   cursor: pointer;
   clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
-  transition: border-color 0.15s ease;
+  transition: all 0.15s ease;
 }
 .locale-picker select:hover,
 .locale-picker select:focus {
@@ -502,65 +664,65 @@ main {
   clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
 }
 
-/* Hero Side Asset / Holographic Telemetry Frame */
+/* Hero Side Emblem Showcase */
 .hero-telemetry-visual {
   display: flex;
   justify-content: center;
   align-items: center;
 }
 
-.hero-visual-frame {
+.hero-onion-emblem {
   position: relative;
-  width: 100%;
-  max-width: 340px;
-  background: var(--surface);
-  border: 1px solid var(--line-highlight);
-  padding: 12px;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 32px rgba(184, 105, 255, 0.15);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  width: 280px;
+  height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(184, 105, 255, 0.18) 0%, rgba(14, 14, 25, 0.65) 70%, transparent 100%);
+  border: 1px solid rgba(184, 105, 255, 0.28);
+  border-radius: 28px;
+  box-shadow:
+    0 16px 45px rgba(0, 0, 0, 0.7),
+    0 0 50px rgba(184, 105, 255, 0.22),
+    inset 0 0 35px rgba(184, 105, 255, 0.12);
+  padding: 24px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
-.hero-visual-frame:hover {
-  transform: translateY(-4px) scale(1.02);
-  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.8), 0 0 40px rgba(184, 105, 255, 0.25);
-  border-color: var(--violet);
-}
-
-.hero-radar-img {
+.hero-onion-img {
   display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
+  width: 190px;
+  height: 190px;
+  object-fit: contain;
   image-rendering: pixelated;
-  background: var(--canvas);
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
-  filter: contrast(1.05) brightness(1.02);
+  filter:
+    drop-shadow(0 0 24px rgba(184, 105, 255, 0.85))
+    drop-shadow(0 0 50px rgba(241, 3, 156, 0.55));
+  animation: onion-float 4.5s ease-in-out infinite alternate;
+  transition: transform 0.25s ease, filter 0.25s ease;
 }
 
-.hero-visual-overlay {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px;
+.hero-onion-img:hover {
+  transform: translateY(-6px) scale(1.06);
+  filter:
+    drop-shadow(0 0 34px rgba(184, 105, 255, 1))
+    drop-shadow(0 0 70px rgba(241, 3, 156, 0.8));
 }
 
-.radar-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
-}
-
-.radar-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 10px;
+@keyframes onion-float {
+  0% {
+    transform: translateY(0) scale(1);
+    filter:
+      drop-shadow(0 0 20px rgba(184, 105, 255, 0.75))
+      drop-shadow(0 0 40px rgba(241, 3, 156, 0.45));
+  }
+  100% {
+    transform: translateY(-8px) scale(1.03);
+    filter:
+      drop-shadow(0 0 32px rgba(184, 105, 255, 0.95))
+      drop-shadow(0 0 65px rgba(241, 3, 156, 0.65));
+  }
 }
 
 .warning {
@@ -584,12 +746,22 @@ main {
   font-weight: 600;
 }
 
-/* 10. Scope Tabs */
+/* 10. Scan Rail / Telemetry Bar (Above Scope Tabs) */
+.scan-rail {
+  margin-top: 36px;
+  padding: 18px 24px;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto auto;
+  align-items: center;
+  gap: 32px;
+}
+
+/* 11. Scope Tabs */
 .scope-tabs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   border: 1px solid var(--line);
-  margin-top: 32px;
+  margin-top: 20px;
   background: var(--surface);
   clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
 }
@@ -638,16 +810,6 @@ main {
   color: var(--muted);
 }
 
-/* 11. Scan Rail / Telemetry Bar */
-.scan-rail {
-  margin-top: 16px;
-  padding: 18px 24px;
-  display: grid;
-  grid-template-columns: auto 1fr auto auto auto;
-  align-items: center;
-  gap: 32px;
-}
-
 .scan-rail div {
   display: flex;
   flex-direction: column;
@@ -687,8 +849,12 @@ main {
 }
 
 @keyframes scan-sweep {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
 }
 
 .scan-track span {
@@ -756,7 +922,9 @@ main {
   font-family: var(--font-mono);
   font-size: 13px;
   clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .board-tools input:focus {
@@ -779,7 +947,10 @@ main {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .rank-card:hover {
@@ -797,7 +968,9 @@ main {
 
 .rank-card.rank-1 {
   border-color: rgba(255, 135, 8, 0.4);
-  background: radial-gradient(circle at 100% 0%, rgba(255, 135, 8, 0.12) 0%, transparent 60%), var(--surface-glass);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(255, 135, 8, 0.12) 0%, transparent 60%),
+    var(--surface-glass);
 }
 .rank-card.rank-1::before {
   background: var(--ember);
@@ -806,7 +979,9 @@ main {
 
 .rank-card.rank-2 {
   border-color: rgba(184, 105, 255, 0.4);
-  background: radial-gradient(circle at 100% 0%, rgba(184, 105, 255, 0.12) 0%, transparent 60%), var(--surface-glass);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(184, 105, 255, 0.12) 0%, transparent 60%),
+    var(--surface-glass);
 }
 .rank-card.rank-2::before {
   background: var(--violet);
@@ -815,7 +990,9 @@ main {
 
 .rank-card.rank-3 {
   border-color: rgba(80, 217, 255, 0.4);
-  background: radial-gradient(circle at 100% 0%, rgba(80, 217, 255, 0.12) 0%, transparent 60%), var(--surface-glass);
+  background:
+    radial-gradient(circle at 100% 0%, rgba(80, 217, 255, 0.12) 0%, transparent 60%),
+    var(--surface-glass);
 }
 .rank-card.rank-3::before {
   background: var(--cyan);
@@ -832,9 +1009,15 @@ main {
   user-select: none;
 }
 
-.rank-card.rank-1 .rank { color: var(--ember); }
-.rank-card.rank-2 .rank { color: var(--violet); }
-.rank-card.rank-3 .rank { color: var(--cyan); }
+.rank-card.rank-1 .rank {
+  color: var(--ember);
+}
+.rank-card.rank-2 .rank {
+  color: var(--violet);
+}
+.rank-card.rank-3 .rank {
+  color: var(--cyan);
+}
 
 .identicon {
   font-family: var(--font-mono);
@@ -866,7 +1049,9 @@ main {
   unicode-bidi: isolate;
 }
 
-.rank-card.rank-1 p { color: var(--ember); }
+.rank-card.rank-1 p {
+  color: var(--ember);
+}
 
 .rank-card small {
   font-size: 11px;
@@ -1139,7 +1324,9 @@ main {
   font-size: 13px;
   clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .form-panel input:focus,
@@ -1346,7 +1533,9 @@ main {
   padding: 18px;
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
   clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   display: flex;
   flex-direction: column;
@@ -1359,7 +1548,7 @@ main {
   background: var(--raised);
 }
 
-.media-dropzone input[type="file"] {
+.media-dropzone input[type='file'] {
   display: none;
 }
 
@@ -1443,17 +1632,33 @@ fieldset legend {
   text-transform: uppercase;
 }
 
-.key-custody { border-color: rgba(184, 105, 255, 0.4); }
-.key-custody legend { color: var(--violet); }
+.key-custody {
+  border-color: rgba(184, 105, 255, 0.4);
+}
+.key-custody legend {
+  color: var(--violet);
+}
 
-.bridge-pairing { border-color: rgba(80, 217, 255, 0.4); }
-.bridge-pairing legend { color: var(--cyan); }
+.bridge-pairing {
+  border-color: rgba(80, 217, 255, 0.4);
+}
+.bridge-pairing legend {
+  color: var(--cyan);
+}
 
-.wallet-signing { border-color: rgba(184, 105, 255, 0.4); }
-.wallet-signing legend { color: var(--violet); }
+.wallet-signing {
+  border-color: rgba(184, 105, 255, 0.4);
+}
+.wallet-signing legend {
+  color: var(--violet);
+}
 
-.content-publish { border-color: rgba(130, 236, 62, 0.4); }
-.content-publish legend { color: var(--acid); }
+.content-publish {
+  border-color: rgba(130, 236, 62, 0.4);
+}
+.content-publish legend {
+  color: var(--acid);
+}
 
 fieldset p,
 fieldset small {
@@ -1585,8 +1790,17 @@ fieldset small {
   background: var(--surface);
   border: 1px solid var(--line-highlight);
   padding: 32px;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), 0 0 24px rgba(184, 105, 255, 0.1);
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    0 100%,
+    0 10px
+  );
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.8),
+    0 0 24px rgba(184, 105, 255, 0.1);
 }
 
 .proof-dialog > header {

@@ -1,17 +1,18 @@
 :root {
   color-scheme: dark;
   font-family: Inter, system-ui, sans-serif;
-  background: #07080b;
-  color: #f4f7fb;
-  --canvas: #07080b;
-  --surface: #0d1117;
-  --raised: #131923;
-  --line: #263142;
-  --muted: #95a3b8;
-  --ember: #ff7a33;
-  --violet: #a970ff;
-  --cyan: #39d9ff;
-  --acid: #b7ff4a;
+  background: #080811;
+  color: #f7f5fb;
+  --canvas: #080811;
+  --surface: #0e0e19;
+  --raised: #171523;
+  --line: #302d3e;
+  --text: #f7f5fb;
+  --muted: #aaa6b7;
+  --ember: #ff8708;
+  --violet: #b869ff;
+  --cyan: #50d9ff;
+  --acid: #82ec3e;
   --crimson: #ff4d6d;
 }
 * {
@@ -24,7 +25,8 @@ body {
   margin: 0;
   min-width: 320px;
   background:
-    radial-gradient(circle at 80% 10%, rgba(169, 112, 255, 0.1), transparent 30%), var(--canvas);
+    radial-gradient(circle at 75% 0%, rgba(184, 105, 255, 0.12), transparent 32%),
+    radial-gradient(circle at 10% 65%, rgba(89, 36, 131, 0.08), transparent 28%), var(--canvas);
 }
 .skip-link {
   position: fixed;
@@ -49,7 +51,7 @@ body:before {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  opacity: 0.24;
+  opacity: 0.2;
   background-image:
     linear-gradient(var(--line) 1px, transparent 1px),
     linear-gradient(90deg, var(--line) 1px, transparent 1px);
@@ -69,13 +71,13 @@ button {
   min-height: 100vh;
 }
 .topbar {
-  height: 72px;
+  min-height: 76px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 max(24px, 4vw);
   border-bottom: 1px solid var(--line);
-  background: rgba(7, 8, 11, 0.86);
+  background: rgba(8, 8, 17, 0.9);
   backdrop-filter: blur(16px);
   position: sticky;
   top: 0;
@@ -85,17 +87,23 @@ button {
   color: var(--text);
   text-decoration: none;
   font:
-    32px 'Jersey 10',
+    34px 'Jersey 10',
     sans-serif;
   letter-spacing: 0.08em;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
 }
 .brand-mark {
-  color: var(--violet);
-  text-shadow: 0 0 20px var(--violet);
-  font-size: 22px;
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 10px rgba(184, 105, 255, 0.35));
+}
+.brand-wordmark {
+  transform: translateY(2px);
 }
 .network {
   font:

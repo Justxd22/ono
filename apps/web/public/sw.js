@@ -1,5 +1,11 @@
-const CACHE = 'ono-shell-v1';
-const SHELL = ['/', '/manifest.webmanifest', '/ono-mark.svg'];
+const CACHE = 'ono-shell-v2';
+const BRAND_ASSETS = [
+  '/favicon-32.png',
+  '/brand/ono-mark-64.png',
+  '/brand/ono-mark-192.png',
+  '/brand/ono-mark-512.png',
+];
+const SHELL = ['/', '/manifest.webmanifest', ...BRAND_ASSETS];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
@@ -38,7 +44,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (
     !url.pathname.startsWith('/assets/') &&
-    !['/manifest.webmanifest', '/ono-mark.svg'].includes(url.pathname)
+    !['/manifest.webmanifest', ...BRAND_ASSETS].includes(url.pathname)
   )
     return;
   event.respondWith(

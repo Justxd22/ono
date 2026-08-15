@@ -92,10 +92,8 @@ export function App() {
     <div className="app-shell" id="top">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ONO home">
-          <span className="brand-mark" aria-hidden="true">
-            ◖◉◗
-          </span>
-          <span>ONO</span>
+          <img className="brand-mark" src="/brand/ono-mark-64.png" alt="" />
+          <span className="brand-wordmark">ONO</span>
         </a>
         <div className="network">
           <StatusDot

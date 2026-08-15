@@ -14,8 +14,9 @@ other protocol evidence are isolated left-to-right so direction changes cannot r
 - Name: **ONO**
 - Expansion: **Onion Network Observatory**
 - Tagline: **The burn is the signal.**
-- Logo: a pixel-built onion whose contour expands into signal rings. It must work at 16 px,
-  in one color, and without glow. Store it as project-owned SVG/code-native geometry.
+- Logo: a pixel-built onion whose contour expands into signal rings. The primary generated mark
+  uses violet and lavender on transparency, remains recognizable at favicon size, and is stored as
+  project-owned PNG assets. UI effects such as glow stay in CSS rather than the source image.
 - Voice: precise with heat. Prefer “observed,” “verified,” “burned,” and “unavailable.”
   Never use “trusted,” “legitimate,” “approved,” or “safe” as consequences of rank.
 
@@ -23,16 +24,16 @@ other protocol evidence are isolated left-to-right so direction changes cannot r
 
 | Token   | Value     | Use                        |
 | ------- | --------- | -------------------------- |
-| canvas  | `#07080B` | page background            |
-| surface | `#0D1117` | panels                     |
-| raised  | `#131923` | overlays/selected rows     |
-| line    | `#263142` | borders and dividers       |
-| text    | `#F4F7FB` | primary text               |
-| muted   | `#95A3B8` | secondary text             |
-| ember   | `#FF7A33` | burn and rank              |
-| violet  | `#A970FF` | onion identity             |
-| cyan    | `#39D9FF` | network and scanning       |
-| acid    | `#B7FF4A` | cryptographically verified |
+| canvas  | `#080811` | page background            |
+| surface | `#0E0E19` | panels                     |
+| raised  | `#171523` | overlays/selected rows     |
+| line    | `#302D3E` | borders and dividers       |
+| text    | `#F7F5FB` | primary text               |
+| muted   | `#AAA6B7` | secondary text             |
+| ember   | `#FF8708` | burn and rank              |
+| violet  | `#B869FF` | onion identity             |
+| cyan    | `#50D9FF` | network and scanning       |
+| acid    | `#82EC3E` | cryptographically verified |
 | crimson | `#FF4D6D` | warning and error          |
 
 Any view uses at most three accents. State always has an icon/text label in addition to

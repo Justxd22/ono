@@ -19,19 +19,56 @@ function ExplorerStateStory({ state }: { state: ExplorerState }) {
   return (
     <main>
       <section className="hero">
-        <p className="eyebrow">
-          <span className="pulse" /> BITCOIN-BACKED ADVERTISING OBSERVATORY
-        </p>
-        <h1>
-          The burn is
-          <br />
-          <span>the signal.</span>
-        </h1>
-        {warning && (
-          <div className="warning">
-            <strong>{warning[0]}</strong> {warning[1]}
+        <div className="hero-content">
+          <p className="eyebrow">
+            <span className="pulse" /> BITCOIN-BACKED ADVERTISING OBSERVATORY
+          </p>
+          <h1>
+            The burn is
+            <br />
+            <span>the signal.</span>
+          </h1>
+          <p className="lede">
+            Independently verify onion advertisements burned into Bitcoin blocks.
+          </p>
+          <div className="hero-badges">
+            <span className="hero-badge">
+              <span className="status-dot status-dot--verified" /> 2-OF-3 QUORUM
+            </span>
+            <span className="hero-badge">BOUNDED 8-SLOT SCAN</span>
+            <span className="hero-badge">ZERO AD INDEXERS</span>
           </div>
-        )}
+          {warning && (
+            <div className="warning">
+              <strong>{warning[0]}</strong> {warning[1]}
+            </div>
+          )}
+        </div>
+        <aside className="hero-telemetry-visual" aria-hidden="true">
+          <div className="hero-visual-frame">
+            <img
+              className="hero-radar-img"
+              src="/brand/hero-signal.jpg"
+              alt=""
+              width={340}
+              height={340}
+            />
+            <div className="hero-visual-overlay">
+              <div className="radar-header">
+                <span className="label" style={{ color: 'var(--cyan)' }}>RADAR // ACTIVE</span>
+                <span className="status-dot status-dot--scanning" />
+              </div>
+              <div className="radar-footer">
+                <span className="code" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                  SLOT: MAX 8 BLKS
+                </span>
+                <span className="code" style={{ fontSize: 10, color: 'var(--ember)' }}>
+                  SIGNAL: OPTIMAL
+                </span>
+              </div>
+            </div>
+          </div>
+        </aside>
       </section>
       <Panel className="scan-rail">
         <div>

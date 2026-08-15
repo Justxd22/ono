@@ -9,6 +9,7 @@ import init, { encodeOnion, verifyDelegation, verifyManifest } from './ono-wasm/
 import { bridgeRpc, loadBridgeSession, type BridgeSession } from './bridgeClient';
 import { loadDelegation, loadManifest, saveDelegation, saveManifest } from './db';
 import { SafeCreativeImage } from './SafeCreativeImage';
+import { Identicon } from './Identicon';
 import type { BoardEntry } from './useScanner';
 import type { SafetyEntry } from './useScanner';
 
@@ -45,6 +46,8 @@ export function ProofDialog({
     'Requires an explicit Tor-authenticated delegation fetch',
   );
   const [bridgeSession] = useState<BridgeSession | undefined>(() => loadBridgeSession());
+  const [copiedField, setCopiedField] = useState<string>();
+
   const hash = useMemo(() => hex(entry.manifest_hash), [entry.manifest_hash]);
   const onionKey = useMemo(() => hex(entry.onion_key), [entry.onion_key]);
   const adKey = useMemo(() => hex(entry.ad_key), [entry.ad_key]);
@@ -87,6 +90,12 @@ export function ProofDialog({
       event.preventDefault();
       first.focus();
     }
+  }
+
+  function handleCopy(text: string, label: string) {
+    void navigator.clipboard.writeText(text);
+    setCopiedField(label);
+    setTimeout(() => setCopiedField((curr) => (curr === label ? undefined : curr)), 2000);
   }
 
   useEffect(() => {
@@ -252,22 +261,35 @@ export function ProofDialog({
         onKeyDown={handleDialogKey}
       >
         <header>
-          <div>
-            <p className="eyebrow">INDEPENDENT EVIDENCE</p>
-            <h2 id="proof-title">Burn proof</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <Identicon bytes={entry.onion_key} size={52} />
+            <div>
+              <p className="eyebrow">INDEPENDENT PROTOCOL EVIDENCE</p>
+              <h2 id="proof-title">Burn proof dossier</h2>
+            </div>
           </div>
-          <Button onClick={onClose}>CLOSE ×</Button>
+          <Button onClick={onClose} aria-label="Close proof dialog">
+            CLOSE ×
+          </Button>
         </header>
+
         <div className="evidence-grid">
           <Evidence
             label="BLOCKCHAIN RECORD"
             state="VERIFIED"
+            stateClass="verified"
             detail={`${entry.total_burn_sats.toLocaleString()} sats · ${confirmations} confirmations`}
           />
-          <Evidence label="AD SIGNATURE" state="VERIFIED" detail={`Ed25519 ${short(adKey)}`} />
+          <Evidence
+            label="AD SIGNATURE"
+            state="VERIFIED"
+            stateClass="verified"
+            detail={`Ed25519 ${short(adKey)}`}
+          />
           <Evidence
             label="CREATIVE"
             state={contentState.toUpperCase()}
+            stateClass={contentState === 'verified' ? 'verified' : contentState === 'unavailable' ? 'warning' : 'default'}
             detail={
               contentState === 'private' ? 'Privacy mode: no content request made' : contentDetail
             }
@@ -275,9 +297,11 @@ export function ProofDialog({
           <Evidence
             label="SERVICE CONTROL"
             state={ownership.toUpperCase()}
+            stateClass={ownership === 'observed' ? 'verified' : ownership === 'failed' ? 'warning' : 'default'}
             detail={ownershipDetail}
           />
         </div>
+
         {safety.map((item) => (
           <div
             className="warning"
@@ -292,6 +316,7 @@ export function ProofDialog({
             This policy warning does not remove or alter the blockchain proof or ranking.
           </div>
         ))}
+
         <div className="proof-actions">
           {!creativeAllowed && (
             <Button onClick={() => setCreativeAllowed(true)}>REVEAL HASH-VERIFIED CREATIVE</Button>
@@ -322,12 +347,14 @@ export function ProofDialog({
             DIRECT ONION FETCH (EXPLICIT FALLBACK)
           </Button>
         </div>
+
         {!bridgeSession && (
           <div className="warning">
             No paired bridge is available in this tab. Pair one in Advertiser Studio, or use the
             explicit direct fallback only in an onion-capable browser.
           </div>
         )}
+
         {manifest && (
           <article className="manifest-preview">
             <p className="eyebrow">HASH-VERIFIED CREATIVE</p>
@@ -337,27 +364,46 @@ export function ProofDialog({
               <h3>{manifest.title}</h3>
             </div>
             <p>{manifest.summary}</p>
-            <p>{manifest.description}</p>
+            {manifest.description && <p>{manifest.description}</p>}
             {hasBidiControls(manifest) && (
               <div className="warning">
                 Creative text contains Unicode direction controls. Text is isolated as plaintext;
                 compare the onion identity and proof bytes independently.
               </div>
             )}
-            <div>
+            <div style={{ marginTop: 12 }}>
               {manifest.tags.map((tag) => (
                 <span className="tag" key={tag}>
-                  {tag}
+                  #{tag}
                 </span>
               ))}
             </div>
           </article>
         )}
+
         <dl className="proof-bytes">
           <dt>Onion identity public key</dt>
-          <dd>{onionKey}</dd>
+          <dd>
+            <code>{onionKey}</code>
+            <button
+              className="text-button"
+              style={{ fontSize: 10, marginLeft: 8 }}
+              onClick={() => handleCopy(onionKey, 'onion')}
+            >
+              {copiedField === 'onion' ? '✓ COPIED' : 'COPY'}
+            </button>
+          </dd>
           <dt>Manifest SHA-256</dt>
-          <dd>{hash}</dd>
+          <dd>
+            <code>{hash}</code>
+            <button
+              className="text-button"
+              style={{ fontSize: 10, marginLeft: 8 }}
+              onClick={() => handleCopy(hash, 'hash')}
+            >
+              {copiedField === 'hash' ? '✓ COPIED' : 'COPY'}
+            </button>
+          </dd>
           <dt>Latest chain position</dt>
           <dd>
             height {entry.latest_position.height}, tx {entry.latest_position.tx_index}, output{' '}
@@ -372,6 +418,7 @@ export function ProofDialog({
               : 'Source identities unavailable in cached snapshot'}
           </dd>
         </dl>
+
         <div className="warning">
           These facts prove a qualifying burn and ad-key signature. They do not prove safety,
           legality, operator identity, or content quality.
@@ -381,15 +428,37 @@ export function ProofDialog({
   );
 }
 
-function Evidence({ label, state, detail }: { label: string; state: string; detail: string }) {
+function Evidence({
+  label,
+  state,
+  detail,
+  stateClass = 'default',
+}: {
+  label: string;
+  state: string;
+  detail: string;
+  stateClass?: 'verified' | 'warning' | 'default';
+}) {
   return (
     <div className="evidence-card">
       <span className="label">{label}</span>
-      <strong>{state}</strong>
+      <strong
+        style={{
+          color:
+            stateClass === 'verified'
+              ? 'var(--acid)'
+              : stateClass === 'warning'
+                ? 'var(--crimson)'
+                : 'var(--cyan)',
+        }}
+      >
+        {state}
+      </strong>
       <small>{detail}</small>
     </div>
   );
 }
+
 function hex(bytes: number[]): string {
   return bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

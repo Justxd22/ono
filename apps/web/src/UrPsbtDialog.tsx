@@ -27,6 +27,7 @@ export function UrPsbtDialog({
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!encoder || paused) return;
@@ -39,8 +40,8 @@ export function UrPsbtDialog({
     void QRCode.toCanvas(canvas.current, frame.toUpperCase(), {
       errorCorrectionLevel: 'L',
       margin: 2,
-      width: 360,
-      color: { dark: '#080a0fff', light: '#ffffffff' },
+      width: 340,
+      color: { dark: '#080811', light: '#ffffff' },
     }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
   }, [frame]);
 
@@ -61,6 +62,12 @@ export function UrPsbtDialog({
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleCopyFrame() {
+    void navigator.clipboard.writeText(frame);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   return (
@@ -87,30 +94,33 @@ export function UrPsbtDialog({
               {mode.kind === 'export' ? 'Export' : 'Import'} {role} PSBT
             </h2>
           </div>
-          <Button autoFocus onClick={onClose}>
+          <Button autoFocus onClick={onClose} aria-label="Close transport dialog">
             CLOSE ×
           </Button>
         </header>
+
         {mode.kind === 'export' ? (
           <div className="ur-export">
             <canvas ref={canvas} aria-label={`Animated crypto-psbt QR for ${role}`} />
             <p>
-              <strong>UR:CRYPTO-PSBT</strong> · {encoder?.partCount ?? 0} source fragments · 5 FPS
+              <strong style={{ color: 'var(--cyan)' }}>UR:CRYPTO-PSBT</strong> · {encoder?.partCount ?? 0} source fragments · 5 FPS
             </p>
             <p className="muted">
-              Keep the scanner aimed at this code. Fountain frames repeat with redundancy, so order
-              and missed frames do not matter.
+              Keep the scanner aimed at this animated code. Fountain frames repeat with redundancy, so frame ordering
+              and dropped camera frames do not disrupt reconstruction.
             </p>
             <div className="key-actions">
               <Button onClick={() => setPaused((value) => !value)}>
-                {paused ? 'RESUME' : 'PAUSE'}
+                {paused ? '▶ RESUME ANIMATION' : '⏸ PAUSE ANIMATION'}
               </Button>
-              <Button onClick={() => void navigator.clipboard.writeText(frame)}>
-                COPY CURRENT FRAME
+              <Button onClick={handleCopyFrame}>
+                {copied ? '✓ FRAME COPIED' : 'COPY CURRENT FRAME'}
               </Button>
             </div>
-            <details>
-              <summary>CURRENT FRAME TEXT</summary>
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}>
+                VIEW CURRENT FRAME TEXT
+              </summary>
               <code>{frame}</code>
             </details>
           </div>
@@ -122,20 +132,27 @@ export function UrPsbtDialog({
               used.
             </p>
             <label>
-              UR FRAME
+              <span className="label">UR:CRYPTO-PSBT FRAME TEXT</span>
               <textarea
                 value={frame}
                 onChange={(event) => setFrame(event.target.value)}
-                rows={6}
+                rows={5}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
+                placeholder="ur:crypto-psbt/..."
               />
             </label>
-            <progress max={1} value={progress} />
-            <small>{Math.round(progress * 100)}% reconstructed</small>
-            <Button disabled={busy || !frame.trim()} onClick={() => void receiveFrame()}>
-              {busy ? 'VERIFYING…' : 'ADD FRAME'}
+            <progress max={1} value={progress} style={{ height: 8, marginTop: 8 }} />
+            <small style={{ color: 'var(--cyan)', fontFamily: 'var(--font-mono)' }}>
+              {Math.round(progress * 100)}% reconstructed
+            </small>
+            <Button
+              disabled={busy || !frame.trim()}
+              onClick={() => void receiveFrame()}
+              style={{ marginTop: 14 }}
+            >
+              {busy ? 'VERIFYING SEMANTICS…' : 'SUBMIT FRAME'}
             </Button>
           </div>
         )}

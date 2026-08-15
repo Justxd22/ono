@@ -104,22 +104,47 @@ export function ParityDialog({ onClose }: { onClose: () => void }) {
             <p className="eyebrow">LOCAL PROTOCOL DIAGNOSTIC</p>
             <h2 id="parity-title">Native/WASM parity</h2>
           </div>
-          <Button autoFocus onClick={onClose}>
+          <Button autoFocus onClick={onClose} aria-label="Close diagnostic">
             CLOSE ×
           </Button>
         </header>
-        <div className="evidence-card">
-          <span className="label">PACKAGED WASM CORE</span>
-          <strong>{state.toUpperCase()}</strong>
+
+        <div
+          className="evidence-card"
+          style={{
+            margin: '20px 0',
+            borderColor: state === 'passed' ? 'var(--acid)' : state === 'failed' ? 'var(--crimson)' : 'var(--cyan)',
+          }}
+        >
+          <span className="label">PACKAGED WASM CORE STATUS</span>
+          <strong
+            style={{
+              color: state === 'passed' ? 'var(--acid)' : state === 'failed' ? 'var(--crimson)' : 'var(--cyan)',
+            }}
+          >
+            {state === 'passed' ? '✓ VERIFIED PARITY' : state === 'failed' ? '✕ PARITY FAILED' : '● RUNNING SELF-TEST…'}
+          </strong>
           <small>{detail}</small>
         </div>
-        <div className="media-self-test">
+
+        <div
+          className="media-self-test"
+          style={{
+            background: 'var(--raised)',
+            padding: '14px 18px',
+            border: '1px solid var(--line)',
+            clipPath: 'polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px)',
+          }}
+        >
           <SafeCreativeImage bytes={testPixel()} kind="icon" alt="Creative isolation test pixel" />
-          <small>Browser decode → bounded canvas → metadata-free blob URL</small>
+          <small style={{ color: 'var(--muted)', fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+            Creative isolation pipeline: Browser decode → bounded canvas (2048px / 16 MiB max) → metadata-free blob
+          </small>
         </div>
-        <p>
+
+        <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6, marginTop: 16 }}>
           This self-test performs no network requests beyond loading the same-origin WASM asset. It
-          compares protocol timing output against vectors also executed by native Rust tests.
+          compares protocol timing and ranking output against deterministic vectors also executed by native Rust tests.
         </p>
       </section>
     </div>

@@ -125,6 +125,48 @@ export function Studio({
   const [urDialog, setUrDialog] = useState<
     { role: BundleRole; mode: 'export' | 'import' } | undefined
   >();
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
+  const [feeTier, setFeeTier] = useState<'standard' | 'elevated' | 'express' | 'custom'>('standard');
+  const [iconName, setIconName] = useState('');
+  const [bannerName, setBannerName] = useState('');
+
+  function applyFeeTier(tier: 'standard' | 'elevated' | 'express' | 'custom') {
+    setFeeTier(tier);
+    if (!form.current) return;
+    const primary = form.current.elements.namedItem('primaryFee');
+    const replacement = form.current.elements.namedItem('replacementFee');
+    const cancel = form.current.elements.namedItem('cancelFee');
+    if (
+      primary instanceof HTMLInputElement &&
+      replacement instanceof HTMLInputElement &&
+      cancel instanceof HTMLInputElement
+    ) {
+      if (tier === 'standard') {
+        primary.value = '1000';
+        replacement.value = '2000';
+        cancel.value = '3000';
+      } else if (tier === 'elevated') {
+        primary.value = '2500';
+        replacement.value = '5000';
+        cancel.value = '7500';
+      } else if (tier === 'express') {
+        primary.value = '5000';
+        replacement.value = '10000';
+        cancel.value = '15000';
+      }
+    }
+    setReviewRevision((c) => c + 1);
+  }
+
+  function updateBurn(val: string | number) {
+    const numStr = String(val).replace(/\D/g, '');
+    setBurn(numStr);
+    if (form.current) {
+      const input = form.current.elements.namedItem('burn');
+      if (input instanceof HTMLInputElement) input.value = numStr;
+    }
+    setReviewRevision((c) => c + 1);
+  }
 
   useEffect(() => {
     const session = loadBridgeSession();
@@ -684,155 +726,494 @@ export function Studio({
         }}
       >
         <ol className="steps">
-          <li className="current">
-            01 <span>Advertisement</span>
+          <li
+            className={activeStep === 1 ? 'current' : 'completed'}
+            onClick={() => setActiveStep(1)}
+            role="button"
+            tabIndex={0}
+          >
+            01 <span>Creative &amp; Identity</span>
           </li>
-          <li className="current">
-            02 <span>Funding</span>
+          <li
+            className={activeStep === 2 ? 'current' : activeStep > 2 ? 'completed' : ''}
+            onClick={() => setActiveStep(2)}
+            role="button"
+            tabIndex={0}
+          >
+            02 <span>Burn &amp; Fee Strategy</span>
           </li>
-          <li className={bundle ? 'current' : ''}>
-            03 <span>Export PSBTs</span>
+          <li
+            className={activeStep === 3 ? 'current' : bundle ? 'completed' : ''}
+            onClick={() => setActiveStep(3)}
+            role="button"
+            tabIndex={0}
+          >
+            03 <span>Funding &amp; Signing</span>
           </li>
         </ol>
+
         <Panel className="form-panel">
-          <p className="eyebrow">MANIFEST / BURN / MANUAL CONFIRMED UTXO</p>
-          <div className="form-columns">
+          {/* STEP 1: CREATIVE & IDENTITY */}
+          <div className="step-section" style={{ display: activeStep === 1 ? 'flex' : 'none' }}>
+            <p className="eyebrow">STEP 01 // MANIFEST &amp; IDENTITY</p>
+            <div className="form-columns">
+              <label>
+                ONION V3 HOSTNAME
+                <input name="onion" required placeholder="56 lowercase characters.onion" spellCheck={false} />
+              </label>
+              <label>
+                ADVERTISEMENT TITLE
+                <input name="title" required maxLength={80} placeholder="e.g. Sovereign Vault Explorer" />
+              </label>
+              <label>
+                SUMMARY (LEDE)
+                <input name="summary" required maxLength={200} placeholder="Short punchy summary of your service" />
+              </label>
+              <label>
+                CATEGORY
+                <select name="category" defaultValue="9">
+                  <option value="0">Search &amp; Directories</option>
+                  <option value="1">News &amp; Publishing</option>
+                  <option value="2">Community</option>
+                  <option value="3">Communication</option>
+                  <option value="4">Commerce</option>
+                  <option value="5">Finance</option>
+                  <option value="6">Hosting &amp; Files</option>
+                  <option value="7">Privacy &amp; Security</option>
+                  <option value="8">Entertainment</option>
+                  <option value="9">Other</option>
+                </select>
+              </label>
+              <label>
+                LANGUAGES
+                <input name="languages" required defaultValue="en" placeholder="en, ar, es" />
+              </label>
+              <label>
+                TAGS
+                <input name="tags" placeholder="privacy, publishing, payments" />
+              </label>
+            </div>
+
             <label>
-              ONION V3 HOSTNAME
-              <input name="onion" required placeholder="56 lowercase characters.onion" />
+              FULL SERVICE DESCRIPTION
+              <textarea name="description" maxLength={2000} placeholder="Detailed description of features, security model, and usage." />
             </label>
-            <label>
-              ADVERTISEMENT TITLE
-              <input name="title" required maxLength={80} />
-            </label>
-            <label>
-              SUMMARY
-              <input name="summary" required maxLength={200} />
-            </label>
-            <label>
-              DESCRIPTION
-              <textarea name="description" maxLength={2000} />
-            </label>
-            <label>
-              ICON · PNG/WEBP · 32 KIB MAX
-              <input name="icon" type="file" accept="image/png,image/webp" />
-            </label>
-            <label>
-              BANNER · PNG/WEBP · 192 KIB MAX
-              <input name="banner" type="file" accept="image/png,image/webp" />
-            </label>
-            <label>
-              CATEGORY
-              <select name="category" defaultValue="9">
-                <option value="0">Search & Directories</option>
-                <option value="1">News & Publishing</option>
-                <option value="2">Community</option>
-                <option value="3">Communication</option>
-                <option value="4">Commerce</option>
-                <option value="5">Finance</option>
-                <option value="6">Hosting & Files</option>
-                <option value="7">Privacy & Security</option>
-                <option value="8">Entertainment</option>
-                <option value="9">Other</option>
-              </select>
-            </label>
-            <label>
-              LANGUAGES
-              <input name="languages" required defaultValue="en" placeholder="en, ar" />
-            </label>
-            <label>
-              TAGS
-              <input name="tags" placeholder="privacy, publishing" />
-            </label>
-            <label>
-              SCOPE
+
+            <div className="media-uploads-grid">
+              <label className="media-dropzone">
+                <span className="label">SERVICE ICON (32 KIB MAX · PNG/WEBP)</span>
+                <span style={{ fontSize: 12, color: 'var(--cyan)' }}>
+                  {iconName ? `✓ ${iconName}` : '📁 Click to choose icon image'}
+                </span>
+                <input
+                  name="icon"
+                  type="file"
+                  accept="image/png,image/webp"
+                  onChange={(e) => setIconName(e.target.files?.[0]?.name ?? '')}
+                />
+              </label>
+              <label className="media-dropzone">
+                <span className="label">SERVICE BANNER (192 KIB MAX · PNG/WEBP)</span>
+                <span style={{ fontSize: 12, color: 'var(--cyan)' }}>
+                  {bannerName ? `✓ ${bannerName}` : '📁 Click to choose banner image'}
+                </span>
+                <input
+                  name="banner"
+                  type="file"
+                  accept="image/png,image/webp"
+                  onChange={(e) => setBannerName(e.target.files?.[0]?.name ?? '')}
+                />
+              </label>
+            </div>
+
+            <div className="step-actions">
+              <span className="label" style={{ color: 'var(--muted)' }}>STEP 1 OF 3</span>
+              <Button type="button" onClick={() => setActiveStep(2)}>
+                CONTINUE TO BURN &amp; SCOPE →
+              </Button>
+            </div>
+          </div>
+
+          {/* STEP 2: BURN & FEE STRATEGY */}
+          <div className="step-section" style={{ display: activeStep === 2 ? 'flex' : 'none' }}>
+            <p className="eyebrow">STEP 02 // TIME SCOPE &amp; SIGNAL BURN</p>
+
+            <div>
+              <span className="label">TIME SCOPE (LEADERBOARD DURATION)</span>
+              <div className="scope-cards-grid">
+                {(['hourly', 'daily', 'weekly', 'monthly'] as Scope[]).map((s) => (
+                  <div
+                    key={s}
+                    className={`scope-card ${scope === s ? 'selected' : ''}`}
+                    onClick={() => {
+                      setScope(s);
+                      if (form.current) {
+                        const sel = form.current.elements.namedItem('scope');
+                        if (sel instanceof HTMLSelectElement) sel.value = s;
+                      }
+                      setReviewRevision((c) => c + 1);
+                    }}
+                  >
+                    <strong>{s.toUpperCase()}</strong>
+                    <small>
+                      {s === 'hourly'
+                        ? '6 blocks (~1h)'
+                        : s === 'daily'
+                          ? '144 blocks (~24h)'
+                          : s === 'weekly'
+                            ? '1,008 blocks (~7d)'
+                            : '4,320 blocks (~30d)'}
+                    </small>
+                  </div>
+                ))}
+              </div>
               <select
                 name="scope"
                 value={scope}
-                onChange={(event) => setScope(event.target.value as Scope)}
+                onChange={(e) => setScope(e.target.value as Scope)}
+                style={{ display: 'none' }}
               >
                 <option value="hourly">Hourly · 6 blocks</option>
                 <option value="daily">Daily · 144 blocks</option>
                 <option value="weekly">Weekly · 1,008 blocks</option>
                 <option value="monthly">Monthly · 4,320 blocks</option>
               </select>
-            </label>
-            <label>
-              EXACT BURN IN SATS
+            </div>
+
+            {/* Interactive Burn Slider */}
+            <div className="slider-control-group">
+              <div className="slider-header">
+                <div>
+                  <span className="label">BURN AMOUNT (SIGNAL STRENGTH)</span>
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+                    Higher burns achieve higher visibility on the observatory leaderboard.
+                  </p>
+                </div>
+                <div className="slider-val-large">
+                  {Number(burn || 0).toLocaleString()} <small style={{ fontSize: 14, color: 'var(--muted)' }}>SATS</small>
+                </div>
+              </div>
+
               <input
-                required
-                name="burn"
-                inputMode="numeric"
-                value={burn}
-                onChange={(event) => setBurn(event.target.value.replace(/\D/g, ''))}
-                placeholder="1000 minimum"
+                type="range"
+                className="burn-range-slider"
+                min="1000"
+                max="5000000"
+                step="1000"
+                value={Math.min(5000000, Math.max(1000, Number(burn) || 1000))}
+                onChange={(e) => updateBurn(e.target.value)}
               />
-            </label>
-            <label>
-              CONFIRMED INPUT TXID
-              <input
-                name="txid"
-                required={selectedFunding.length === 0}
-                disabled={selectedFunding.length > 0}
-                pattern="[0-9a-fA-F]{64}"
-              />
-            </label>
+
+              <div className="burn-chips">
+                {[10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`burn-chip ${Number(burn) === val ? 'active' : ''}`}
+                    onClick={() => updateBurn(val)}
+                  >
+                    {val >= 1_000_000 ? `${val / 1_000_000}M` : `${val / 1_000}K`} SATS
+                  </button>
+                ))}
+              </div>
+
+              <label style={{ marginTop: 16 }}>
+                EXACT SATOSHI AMOUNT (MANUAL)
+                <input
+                  required
+                  name="burn"
+                  inputMode="numeric"
+                  value={burn}
+                  onChange={(e) => updateBurn(e.target.value)}
+                  placeholder="1000 minimum"
+                />
+              </label>
+            </div>
+
+            {/* Fee Strategy Presets */}
+            <div>
+              <span className="label">MINER FEE STRATEGY (SLOT CONFIRMATION SPEED)</span>
+              <div className="fee-presets-grid">
+                <div
+                  className={`fee-preset-card ${feeTier === 'standard' ? 'selected' : ''}`}
+                  onClick={() => applyFeeTier('standard')}
+                >
+                  <strong style={{ color: 'var(--cyan)' }}>STANDARD</strong>
+                  <small>1,000 / 2,000 / 3,000 sats</small>
+                  <small style={{ color: 'var(--muted-dark)' }}>Economy block target</small>
+                </div>
+                <div
+                  className={`fee-preset-card ${feeTier === 'elevated' ? 'selected' : ''}`}
+                  onClick={() => applyFeeTier('elevated')}
+                >
+                  <strong style={{ color: 'var(--violet)' }}>ELEVATED</strong>
+                  <small>2,500 / 5,000 / 7,500 sats</small>
+                  <small style={{ color: 'var(--muted-dark)' }}>Next block priority</small>
+                </div>
+                <div
+                  className={`fee-preset-card ${feeTier === 'express' ? 'selected' : ''}`}
+                  onClick={() => applyFeeTier('express')}
+                >
+                  <strong style={{ color: 'var(--ember)' }}>EXPRESS</strong>
+                  <small>5,000 / 10,000 / 15,000 sats</small>
+                  <small style={{ color: 'var(--muted-dark)' }}>High congestion priority</small>
+                </div>
+              </div>
+
+              <details className="advanced-drawer">
+                <summary>⚙ CUSTOM MINER FEES (ADVANCED SATS PER TRANSACTION)</summary>
+                <div className="form-columns" style={{ marginTop: 14 }}>
+                  <label>
+                    PRIMARY FEE SATS
+                    <input
+                      name="primaryFee"
+                      required
+                      defaultValue="1000"
+                      inputMode="numeric"
+                      onChange={() => setFeeTier('custom')}
+                    />
+                  </label>
+                  <label>
+                    REPLACEMENT FEE SATS
+                    <input
+                      name="replacementFee"
+                      required
+                      defaultValue="2000"
+                      inputMode="numeric"
+                      onChange={() => setFeeTier('custom')}
+                    />
+                  </label>
+                  <label>
+                    CANCEL FEE SATS
+                    <input
+                      name="cancelFee"
+                      required
+                      defaultValue="3000"
+                      inputMode="numeric"
+                      onChange={() => setFeeTier('custom')}
+                    />
+                  </label>
+                </div>
+              </details>
+            </div>
+
+            <div className="step-actions">
+              <Button type="button" onClick={() => setActiveStep(1)}>
+                ← BACK TO CREATIVE
+              </Button>
+              <Button type="button" onClick={() => setActiveStep(3)}>
+                CONTINUE TO FUNDING →
+              </Button>
+            </div>
+          </div>
+
+          {/* STEP 3: FUNDING & SIGNING */}
+          <div className="step-section" style={{ display: activeStep === 3 ? 'flex' : 'none' }}>
+            <p className="eyebrow">STEP 03 // UTXO FUNDING &amp; SIGNING</p>
+
+            <fieldset className="bridge-pairing">
+              <legend>PRIVATE FUNDING / LOCAL CORE BRIDGE</legend>
+              <p>{bridgeStatus}</p>
+              {!bridgeSession && (
+                <>
+                  <label>
+                    LOOPBACK BRIDGE URL
+                    <input
+                      value={bridgeUrl}
+                      onChange={(event) => setBridgeUrl(event.target.value)}
+                      placeholder="http://127.0.0.1:49152"
+                    />
+                  </label>
+                  <label>
+                    ONE-TIME PAIRING CODE
+                    <input
+                      value={pairingCode}
+                      onChange={(event) => setPairingCode(event.target.value.toLowerCase())}
+                      autoComplete="off"
+                    />
+                  </label>
+                  <Button type="button" disabled={busy} onClick={() => void pairLocalBridge()}>
+                    PAIR LOCAL BRIDGE
+                  </Button>
+                </>
+              )}
+              {bridgeSession && (
+                <div className="key-actions">
+                  <Button
+                    type="button"
+                    disabled={busy || Number(burn) < 1000}
+                    onClick={() => void discoverPrivateUtxos()}
+                  >
+                    SELECT CONFIRMED CORE UTXOs
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      clearBridgeSession();
+                      setBridgeSession(undefined);
+                      setSelectedFunding([]);
+                      setBridgeStatus('Bridge session removed from this tab.');
+                    }}
+                  >
+                    FORGET BRIDGE
+                  </Button>
+                </div>
+              )}
+              {selectedFunding.map((input) => (
+                <small key={`${input.txid}:${input.vout}`}>
+                  {input.txid}:{input.vout} · {input.value_sats.toLocaleString()} SATS
+                </small>
+              ))}
+              <small>
+                The address is sent only to your paired loopback bridge and Bitcoin Core. Selection
+                prefers one sufficient coin, then the fewest inputs.
+              </small>
+            </fieldset>
+
             <label>
               FUNDING SIGNING ADDRESS
               <input
                 name="signingAddress"
-                placeholder="Required only for bridge or browser-wallet signing"
+                placeholder="Required for bridge or browser-wallet signing (e.g. tb1q...)"
               />
             </label>
-            <label>
-              INPUT VOUT
+
+            {/* Manual UTXO inputs (collapsed if bridge UTXO is selected) */}
+            <details className="advanced-drawer" open={selectedFunding.length === 0}>
+              <summary>
+                {selectedFunding.length > 0
+                  ? '✓ AUTO-FUNDED FROM PAIRED CORE (CLICK FOR MANUAL UTXO OVERRIDE)'
+                  : '⚙ MANUAL CONFIRMED UTXO & SCRIPT DETAILS'}
+              </summary>
+              <div className="form-columns" style={{ marginTop: 14 }}>
+                <label>
+                  CONFIRMED INPUT TXID
+                  <input
+                    name="txid"
+                    required={selectedFunding.length === 0}
+                    disabled={selectedFunding.length > 0}
+                    pattern="[0-9a-fA-F]{64}"
+                    placeholder="64 hex characters"
+                  />
+                </label>
+                <label>
+                  INPUT VOUT
+                  <input
+                    name="vout"
+                    required={selectedFunding.length === 0}
+                    disabled={selectedFunding.length > 0}
+                    type="number"
+                    min="0"
+                    defaultValue="0"
+                  />
+                </label>
+                <label>
+                  INPUT VALUE SATS
+                  <input
+                    name="inputSats"
+                    required={selectedFunding.length === 0}
+                    disabled={selectedFunding.length > 0}
+                    inputMode="numeric"
+                    placeholder="Total satoshis in this UTXO"
+                  />
+                </label>
+                <label>
+                  INPUT SCRIPTPUBKEY HEX
+                  <input
+                    name="inputScript"
+                    required={selectedFunding.length === 0}
+                    disabled={selectedFunding.length > 0}
+                    pattern="[0-9a-fA-F]+"
+                    placeholder="Hex string"
+                  />
+                </label>
+                <label>
+                  CHANGE SCRIPTPUBKEY HEX
+                  <input name="changeScript" required pattern="[0-9a-fA-F]+" placeholder="Change output scriptPubkey hex" />
+                </label>
+                <label>
+                  REFUND SCRIPTPUBKEY HEX
+                  <input name="refundScript" required pattern="[0-9a-fA-F]+" placeholder="Cancel refund scriptPubkey hex" />
+                </label>
+              </div>
+            </details>
+
+            <fieldset className="key-custody">
+              <legend>AD-SIGNING KEY BACKUP</legend>
+              <p>{keyStatus}</p>
+              <label>
+                BACKUP PASSWORD
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={backupPassword}
+                  onChange={(event) => setBackupPassword(event.target.value)}
+                  placeholder="At least 12 characters"
+                />
+              </label>
+              <div className="key-actions">
+                <Button type="button" disabled={busy} onClick={() => void exportKeyBackup()}>
+                  EXPORT ENCRYPTED KEY
+                </Button>
+                <label>
+                  RESTORE ENCRYPTED KEY
+                  <input
+                    type="file"
+                    accept=".onokey,application/octet-stream"
+                    onChange={(event) => void importKeyBackup(event.currentTarget.files?.[0])}
+                  />
+                </label>
+              </div>
+              <small>
+                Argon2id 64 MiB / 3 passes · XChaCha20-Poly1305. The password and plaintext key are
+                never persisted or transmitted.
+              </small>
+            </fieldset>
+
+            <div className="warning">
+              The cancel is mitigation, not a guarantee. A miner may confirm the burn after broadcast.
+              Taproot inputs may carry non-Bitcoin assets; use a dedicated payment UTXO.
+            </div>
+            {selectedEpoch === undefined && (
+              <div className="warning" role="status">
+                Burn construction is locked until Bitcoin source quorum supplies verified eligible
+                heights. You can prepare and autosave the public draft meanwhile.
+              </div>
+            )}
+
+            <label className="ack">
               <input
-                name="vout"
-                required={selectedFunding.length === 0}
-                disabled={selectedFunding.length > 0}
-                type="number"
-                min="0"
-              />
+                type="checkbox"
+                checked={acknowledged}
+                disabled={!review.complete}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+              />{' '}
+              I authorize exactly {review.burn.toLocaleString()} sats of irreversible burn plus at
+              most {review.maximumFee.toLocaleString()} sats in miner fees (
+              {review.maximumLoss.toLocaleString()} sats maximum loss). I selected the {scope} scope
+              and eligible confirmation heights {review.slots ?? 'pending verified quorum'}. The
+              cancel returns {review.cancelRefund?.toLocaleString() ?? 'an unverified amount'} sats to
+              script {review.refundScript || 'not entered'}. Placement, safety, content availability,
+              and ownership verification are not guaranteed.
             </label>
-            <label>
-              INPUT VALUE SATS
-              <input
-                name="inputSats"
-                required={selectedFunding.length === 0}
-                disabled={selectedFunding.length > 0}
-                inputMode="numeric"
-              />
-            </label>
-            <label>
-              INPUT SCRIPTPUBKEY HEX
-              <input
-                name="inputScript"
-                required={selectedFunding.length === 0}
-                disabled={selectedFunding.length > 0}
-                pattern="[0-9a-fA-F]+"
-              />
-            </label>
-            <label>
-              CHANGE SCRIPTPUBKEY HEX
-              <input name="changeScript" required pattern="[0-9a-fA-F]+" />
-            </label>
-            <label>
-              REFUND SCRIPTPUBKEY HEX
-              <input name="refundScript" required pattern="[0-9a-fA-F]+" />
-            </label>
-            <label>
-              PRIMARY FEE SATS
-              <input name="primaryFee" required defaultValue="1000" inputMode="numeric" />
-            </label>
-            <label>
-              REPLACEMENT FEE SATS
-              <input name="replacementFee" required defaultValue="2000" inputMode="numeric" />
-            </label>
-            <label>
-              CANCEL FEE SATS
-              <input name="cancelFee" required defaultValue="3000" inputMode="numeric" />
-            </label>
+
+            {error && (
+              <div className="warning" role="alert">
+                {error}
+              </div>
+            )}
+
+            <Button disabled={busy || !acknowledged || !review.complete} style={{ marginTop: 12 }}>
+              {busy ? 'CONSTRUCTING LOCALLY…' : 'BUILD THREE PSBTs →'}
+            </Button>
+
+            <div className="step-actions">
+              <Button type="button" onClick={() => setActiveStep(2)}>
+                ← BACK TO BURN STRATEGY
+              </Button>
+            </div>
           </div>
+
           <div className="draft-status">
             <small>{draftStatus} Passwords and signing keys are never included.</small>
             <Button
@@ -846,127 +1227,6 @@ export function Studio({
               CLEAR LOCAL DRAFT
             </Button>
           </div>
-          <fieldset className="bridge-pairing">
-            <legend>PRIVATE FUNDING / LOCAL CORE BRIDGE</legend>
-            <p>{bridgeStatus}</p>
-            {!bridgeSession && (
-              <>
-                <label>
-                  LOOPBACK BRIDGE URL
-                  <input
-                    value={bridgeUrl}
-                    onChange={(event) => setBridgeUrl(event.target.value)}
-                    placeholder="http://127.0.0.1:49152"
-                  />
-                </label>
-                <label>
-                  ONE-TIME PAIRING CODE
-                  <input
-                    value={pairingCode}
-                    onChange={(event) => setPairingCode(event.target.value.toLowerCase())}
-                    autoComplete="off"
-                  />
-                </label>
-                <Button type="button" disabled={busy} onClick={() => void pairLocalBridge()}>
-                  PAIR LOCAL BRIDGE
-                </Button>
-              </>
-            )}
-            {bridgeSession && (
-              <div className="key-actions">
-                <Button
-                  type="button"
-                  disabled={busy || Number(burn) < 1000}
-                  onClick={() => void discoverPrivateUtxos()}
-                >
-                  SELECT CONFIRMED CORE UTXOs
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => {
-                    clearBridgeSession();
-                    setBridgeSession(undefined);
-                    setSelectedFunding([]);
-                    setBridgeStatus('Bridge session removed from this tab.');
-                  }}
-                >
-                  FORGET BRIDGE
-                </Button>
-              </div>
-            )}
-            {selectedFunding.map((input) => (
-              <small key={`${input.txid}:${input.vout}`}>
-                {input.txid}:{input.vout} · {input.value_sats.toLocaleString()} SATS
-              </small>
-            ))}
-            <small>
-              The address is sent only to your paired loopback bridge and Bitcoin Core. Selection
-              prefers one sufficient coin, then the fewest inputs.
-            </small>
-          </fieldset>
-          <div className="warning">
-            The cancel is mitigation, not a guarantee. A miner may confirm the burn after broadcast.
-            Taproot inputs may carry non-Bitcoin assets; use a dedicated payment UTXO.
-          </div>
-          {selectedEpoch === undefined && (
-            <div className="warning" role="status">
-              Burn construction is locked until Bitcoin source quorum supplies verified eligible
-              heights. You can prepare and autosave the public draft meanwhile.
-            </div>
-          )}
-          <fieldset className="key-custody">
-            <legend>AD-SIGNING KEY BACKUP</legend>
-            <p>{keyStatus}</p>
-            <label>
-              BACKUP PASSWORD
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={backupPassword}
-                onChange={(event) => setBackupPassword(event.target.value)}
-              />
-            </label>
-            <div className="key-actions">
-              <Button type="button" disabled={busy} onClick={() => void exportKeyBackup()}>
-                EXPORT ENCRYPTED KEY
-              </Button>
-              <label>
-                RESTORE ENCRYPTED KEY
-                <input
-                  type="file"
-                  accept=".onokey,application/octet-stream"
-                  onChange={(event) => void importKeyBackup(event.currentTarget.files?.[0])}
-                />
-              </label>
-            </div>
-            <small>
-              Argon2id 64 MiB / 3 passes · XChaCha20-Poly1305. The password and plaintext key are
-              never persisted or transmitted.
-            </small>
-          </fieldset>
-          <label className="ack">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              disabled={!review.complete}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-            />{' '}
-            I authorize exactly {review.burn.toLocaleString()} sats of irreversible burn plus at
-            most {review.maximumFee.toLocaleString()} sats in miner fees (
-            {review.maximumLoss.toLocaleString()} sats maximum loss). I selected the {scope} scope
-            and eligible confirmation heights {review.slots ?? 'pending verified quorum'}. The
-            cancel returns {review.cancelRefund?.toLocaleString() ?? 'an unverified amount'} sats to
-            script {review.refundScript || 'not entered'}. Placement, safety, content availability,
-            and ownership verification are not guaranteed.
-          </label>
-          {error && (
-            <div className="warning" role="alert">
-              {error}
-            </div>
-          )}
-          <Button disabled={busy || !acknowledged || !review.complete}>
-            {busy ? 'CONSTRUCTING LOCALLY…' : 'BUILD THREE PSBTs →'}
-          </Button>
           {bundle && (
             <div className="exports">
               <p className="eyebrow">PORTABLE PSBT V0 EXPORTS</p>

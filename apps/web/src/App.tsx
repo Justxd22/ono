@@ -7,6 +7,7 @@ import { clearAllLocalData, loadPreference, savePreference } from './db';
 import { ParityDialog } from './ParityDialog';
 import { useTranslation } from 'react-i18next';
 import { isAppLocale, type AppLocale } from './i18n';
+import { Identicon } from './Identicon';
 
 type Scope = 'Hourly' | 'Daily' | 'Weekly' | 'Monthly';
 const scopes: Scope[] = ['Hourly', 'Daily', 'Weekly', 'Monthly'];
@@ -28,7 +29,9 @@ export function App() {
   const [showAll, setShowAll] = useState(false);
   const [viewHistorical, setViewHistorical] = useState(false);
   const [showParity, setShowParity] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string>();
   const scanner = useScanner();
+
   const live =
     scanner.status === 'ready'
       ? scanner
@@ -88,11 +91,17 @@ export function App() {
     window.location.reload();
   }
 
+  function handleCopy(text: string) {
+    void navigator.clipboard.writeText(text);
+    setCopiedKey(text);
+    setTimeout(() => setCopiedKey((curr) => (curr === text ? undefined : curr)), 2000);
+  }
+
   return (
     <div className="app-shell" id="top">
       <header className="topbar">
         <a className="brand" href="#top" aria-label="ONO home">
-          <img className="brand-mark" src="/brand/ono-mark-64.png" alt="" />
+          <img className="brand-mark" src="/brand/ono-mark-64.png" alt="ONO Logo" />
           <span className="brand-wordmark">ONO</span>
         </a>
         <div className="network">
@@ -119,6 +128,7 @@ export function App() {
           <select
             value={i18n.language === 'ar' ? 'ar' : 'en'}
             onChange={(event) => changeLocale(event.target.value as AppLocale)}
+            aria-label={t('locale')}
           >
             <option value="en">EN</option>
             <option value="ar">العربية</option>
@@ -143,27 +153,61 @@ export function App() {
         ) : (
           <>
             <section className="hero">
-              <p className="eyebrow">
-                <span className="pulse" /> {t('heroEyebrow')}
-              </p>
-              <h1>
-                {t('heroLine1')}
-                <br />
-                <span>{t('heroLine2')}</span>
-              </h1>
-              <p className="lede">{t('heroLede')}</p>
-              <div className="warning">{t('burnWarning')}</div>
-              {scanner.status === 'frozen' && (
-                <div className="warning">
-                  <strong>{t('verificationFrozen')}</strong> {scanner.error}
-                  {scanner.previous ? ` ${t('lastSnapshot')}` : ` ${t('noBoard')}`}
+              <div className="hero-content">
+                <p className="eyebrow">
+                  <span className="pulse" /> {t('heroEyebrow')}
+                </p>
+                <h1>
+                  {t('heroLine1')}
+                  <br />
+                  <span>{t('heroLine2')}</span>
+                </h1>
+                <p className="lede">{t('heroLede')}</p>
+                <div className="hero-badges">
+                  <span className="hero-badge">
+                    <span className="status-dot status-dot--verified" /> 2-OF-3 QUORUM
+                  </span>
+                  <span className="hero-badge">BOUNDED 8-SLOT SCAN</span>
+                  <span className="hero-badge">ZERO AD INDEXERS</span>
                 </div>
-              )}
-              {scanner.status === 'ready' && scanner.chainTransition === 'reorg' && (
-                <div className="warning">
-                  <strong>{t('reorgObserved')}</strong> {t('reorgDetail')}
+                <div className="warning">{t('burnWarning')}</div>
+                {scanner.status === 'frozen' && (
+                  <div className="warning">
+                    <strong>{t('verificationFrozen')}</strong> {scanner.error}
+                    {scanner.previous ? ` ${t('lastSnapshot')}` : ` ${t('noBoard')}`}
+                  </div>
+                )}
+                {scanner.status === 'ready' && scanner.chainTransition === 'reorg' && (
+                  <div className="warning">
+                    <strong>{t('reorgObserved')}</strong> {t('reorgDetail')}
+                  </div>
+                )}
+              </div>
+              <aside className="hero-telemetry-visual" aria-hidden="true">
+                <div className="hero-visual-frame">
+                  <img
+                    className="hero-radar-img"
+                    src="/brand/hero-signal.jpg"
+                    alt=""
+                    width={340}
+                    height={340}
+                  />
+                  <div className="hero-visual-overlay">
+                    <div className="radar-header">
+                      <span className="label" style={{ color: 'var(--cyan)' }}>RADAR // ACTIVE</span>
+                      <span className="status-dot status-dot--scanning" />
+                    </div>
+                    <div className="radar-footer">
+                      <span className="code" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                        SLOT: MAX 8 BLKS
+                      </span>
+                      <span className="code" style={{ fontSize: 10, color: 'var(--ember)' }}>
+                        SIGNAL: OPTIMAL
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              )}
+              </aside>
             </section>
 
             <div className="scope-tabs" role="tablist" aria-label={t('scopeLabel')}>
@@ -252,6 +296,7 @@ export function App() {
                 )}
               </div>
             </section>
+
             {viewHistorical && scanner.historical.status === 'loading' && (
               <div className="warning">{t('fetchingPrevious')}</div>
             )}
@@ -260,6 +305,7 @@ export function App() {
                 <strong>{t('historicalFailed')}</strong> {scanner.historical.error}
               </div>
             )}
+
             <div className="board-tools">
               <label>
                 <span className="label">{t('filterIdentity')}</span>
@@ -278,19 +324,32 @@ export function App() {
                 })}
               </span>
             </div>
+
             <div className="podium">
               {rows.slice(0, 3).map((row, index) => (
-                <Panel className={`rank-card rank-${index + 1}`} key={row.key}>
+                <Panel className={`rank-card rank-${index + 1}`} key={row.fullKey}>
                   <span className="rank">0{index + 1}</span>
-                  <div className="identicon">{privacy ? '▒' : '◉'}</div>
+                  <div className="identicon">
+                    <Identicon bytes={row.rawKey} size={48} />
+                  </div>
                   <h3>{row.key}</h3>
                   <p>
                     {row.burn.toLocaleString()} <small>{t('sats')}</small>
                   </p>
-                  <span className={`badge ${row.status.toLowerCase()}`}>{row.status}</span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 'auto' }}>
+                    <span className={`badge ${row.status.toLowerCase()}`}>{row.status}</span>
+                    <button
+                      className="text-button"
+                      style={{ fontSize: 11, marginLeft: 'auto' }}
+                      onClick={() => handleCopy(row.fullKey)}
+                    >
+                      {copiedKey === row.fullKey ? '✓ COPIED' : 'COPY KEY'}
+                    </button>
+                  </div>
                 </Panel>
               ))}
             </div>
+
             <Panel className="table-panel">
               <div className="table-head">
                 <span>{t('rankService')}</span>
@@ -298,13 +357,20 @@ export function App() {
                 <span>{t('evidence')}</span>
               </div>
               {rows.map((row, index) => (
-                <article className="row" key={row.key}>
+                <article className="row" key={row.fullKey}>
                   <span className="row-rank">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="mini-identicon">▒</span>
+                  <Identicon bytes={row.rawKey} size={32} />
                   <div>
                     <strong>{row.key}</strong>
                     <small>
-                      {t('identity')} {row.key}
+                      {t('identity')} {row.key}{' '}
+                      <button
+                        className="text-button"
+                        style={{ fontSize: 10, display: 'inline', marginLeft: 6 }}
+                        onClick={() => handleCopy(row.fullKey)}
+                      >
+                        {copiedKey === row.fullKey ? '✓' : 'copy'}
+                      </button>
                     </small>
                   </div>
                   <div className="burn">
@@ -351,6 +417,7 @@ export function App() {
           </>
         )}
       </main>
+
       {selected && live && (
         <ProofDialog
           entry={selected}
@@ -371,7 +438,9 @@ export function App() {
           onClose={() => setSelected(undefined)}
         />
       )}
+
       {showParity && <ParityDialog onClose={() => setShowParity(false)} />}
+
       <footer>
         <span>ONO / ONION NETWORK OBSERVATORY</span>
         <span>{t('noTelemetry')}</span>
@@ -392,6 +461,8 @@ function presentEntry(entry: BoardEntry, tip: number, safetyEntries: SafetyEntry
   const confirmations = Math.max(1, tip - entry.latest_position.height + 1);
   return {
     key: `${fullKey.slice(0, 8)}…${fullKey.slice(-8)}`,
+    fullKey,
+    rawKey: entry.onion_key,
     burn: entry.total_burn_sats,
     confirmations,
     status: confirmations >= 6 ? 'FINAL' : 'PROVISIONAL',
